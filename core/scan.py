@@ -537,6 +537,18 @@ def filter_bar(results, inventory):
             '<button id="freset" type="button">Effacer</button><span id="fcount"></span></div>')
 
 
+async def _step(label, log, default, fn, *a):
+    """Runs an optional step after the capture in a thread; an unexpected error is logged and the
+    scan goes on, so the reports are always written."""
+    try:
+        return await asyncio.to_thread(fn, *a)
+    except Exception as exc:  # noqa: BLE001 - one failing source must not cost the whole report
+        import traceback
+        log(f"[{label}] erreur inattendue, étape ignorée : {type(exc).__name__}: {exc}")
+        log("".join(traceback.format_exception(exc)[-3:]).rstrip())
+        return default
+
+
 def write_reports(results, outdir, exposures=None, tls_results=None, inventory=None, visual_groups=None,
                   takeovers=None, reputation=None, cloud=None, ext=None):
     results.sort(key=lambda r: (r["host"], r["port"]))
@@ -796,21 +808,21 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
         on_progress(total, total, len(results))
     exposures = None
     if getattr(args, "enrich", False) and results and not (stop and stop.is_set()):
-        exposures = await asyncio.to_thread(enrich, results, getattr(args, "keys", None) or {}, log, stop)
+        exposures = await _step("enrich", log, [], enrich, results, getattr(args, "keys", None) or {}, log, stop)
         write_exposure_csv(exposures, args.output)
     reputation = None
     if getattr(args, "reputation", getattr(args, "enrich", False)) and results and not (stop and stop.is_set()):
-        reputation = await asyncio.to_thread(check_reputation, results, exposures,
-                                             getattr(args, "keys", None) or {}, log, stop,
-                                             max(0, getattr(args, "criminalip_ips", DEFAULT_IPS)),
-                                             max(0, getattr(args, "criminalip_domains", DEFAULT_DOMAINS)))
+        reputation = await _step("réputation", log, [], check_reputation, results, exposures,
+                                    getattr(args, "keys", None) or {}, log, stop,
+                                    max(0, getattr(args, "criminalip_ips", DEFAULT_IPS)),
+                                    max(0, getattr(args, "criminalip_domains", DEFAULT_DOMAINS)))
         write_reputation_csv(reputation, args.output / "reputation.csv")
     tls_results = None
     if getattr(args, "tls", False) and results and not (stop and stop.is_set()):
         targets = tls_targets_from_results(results)
         if targets:
             log(f"[tls] analyse de {len(targets)} service(s) https")
-            tls_results = await asyncio.to_thread(analyze_tls_all, targets, log, on_tls, stop)
+            tls_results = await _step("tls", log, [], analyze_tls_all, targets, log, on_tls, stop)
             write_tls_csv(tls_results, args.output / "certificates.csv")
     inventory, groups = None, None
     args.takeovers = []
@@ -818,7 +830,7 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
         # the footprint needs the dangling CNAMEs even without the page analysis
         names = [h for h in hosts if not _is_ip(h)]
         if names:
-            args.takeovers = await asyncio.to_thread(check_takeover, names, {}, log, stop)
+            args.takeovers = await _step("takeover", log, [], check_takeover, names, {}, log, stop)
     if args.web is not None and results:
         groups = group_similar(results)
         if groups:
@@ -834,21 +846,21 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
             for r in results:
                 if r.get("page_text") and r["host"].lower() not in pages:
                     pages[r["host"].lower()] = r["page_text"]
-            takeovers = await asyncio.to_thread(check_takeover, names, pages, log, stop)
+            takeovers = await _step("takeover", log, [], check_takeover, names, pages, log, stop)
         args.takeovers = takeovers
         inventory = tech_inventory(results)
         if getattr(args, "enrich", False) and not (stop and stop.is_set()):
-            await asyncio.to_thread(lookup_tech_cves, inventory, getattr(args, "keys", None) or {}, log, stop)
+            await _step("cve", log, None, lookup_tech_cves, inventory, getattr(args, "keys", None) or {}, log, stop)
         write_tech_csv(inventory, args.output / "technologies.csv")
     takeovers = getattr(args, "takeovers", None) or []
     if cloud is not None and not (stop and stop.is_set()):
-        await asyncio.to_thread(finish_cloud, cloud, results, exposures, takeovers, log, stop)
+        await _step("cloud", log, None, finish_cloud, cloud, results, exposures, takeovers, log, stop)
         try:
             write_cloud_csv(cloud, args.output / "cloud.csv")
         except OSError as exc:
             log(f"[cloud] {exc}")
     if not (stop and stop.is_set()):
-        await asyncio.to_thread(run_extra_checks, args, hosts, ports, own_domains, cloud, ext, args.output, log, stop)
+        await _step("découverte", log, None, run_extra_checks, args, hosts, ports, own_domains, cloud, ext, args.output, log, stop)
     try:
         write_defectdojo(args.output, build_defectdojo(results, exposures, tls_results, inventory, takeovers,
                                                        reputation, cloud, ext))

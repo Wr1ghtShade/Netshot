@@ -65,8 +65,29 @@ def cip_score(v):
     return str(v or "").strip().lower()
 
 
+def score_text(v):
+    """domain_score is a word, a number or an object ({"score": "Low", "score_num": 1, ...})."""
+    if isinstance(v, dict):
+        return cip_score(v.get("score") or v.get("score_num") or v.get("domain_score") or "")
+    if isinstance(v, (list, tuple)):
+        return next((t for t in map(score_text, v) if t), "")
+    return cip_score(v)
+
+
+def num(v):
+    """A number given as a number, a string ("72", "72 %") or an object ({"prob": 72})."""
+    if isinstance(v, dict):
+        v = next((x for x in v.values() if isinstance(x, (int, float, str)) and not isinstance(x, bool)), 0)
+    if isinstance(v, bool):
+        return 0.0
+    try:
+        return float(str(v or 0).replace("%", "").replace(",", ".").strip() or 0)
+    except ValueError:
+        return 0.0
+
+
 def cip_level(score):
-    s = (score or "").lower()
+    s = score_text(score)
     if "critical" in s:
         return "critique"
     if "dangerous" in s:
@@ -85,20 +106,22 @@ def worse(a, b):
 def cip_ip(ip, key):
     """-> (summary, level) from the outbound score (what the IP does) and the inbound one (what it receives)."""
     res = _get("/v1/feature/ip/suspicious-info", {"ip": ip}, key)
-    score = res.get("score") or {}
+    score = res.get("score") if isinstance(res.get("score"), dict) else {}
     inb, outb = cip_score(score.get("inbound")), cip_score(score.get("outbound"))
-    tags = sorted(k.removeprefix("is_") for k, v in (res.get("issues") or {}).items() if v is True)
+    tags = sorted(k.removeprefix("is_") for k, v in (res.get("issues") if isinstance(res.get("issues"), dict) else {}).items() if v is True)
     parts = [f"score entrant {inb or '-'}, sortant {outb or '-'}"]
     if tags:
         parts.append(", ".join(tags))
-    if res.get("abuse_record_count"):
-        parts.append(f"{res['abuse_record_count']} signalement(s) d'abus")
+    if int(num(res.get("abuse_record_count"))):
+        parts.append(f"{int(num(res['abuse_record_count']))} signalement(s) d'abus")
     return " ; ".join(parts), worse(cip_level(outb), cip_level(inb))
 
 
 def _types(v):
+    if isinstance(v, dict):
+        v = v.get("type") or v.get("name") or v.get("domain_type") or ""
     if isinstance(v, list):
-        return [t for x in v for t in _types(str(x))]
+        return [t for x in v for t in _types(x)]
     return [s.strip().lower() for s in str(v or "").split(",") if s.strip() and s.strip().lower() != "none"]
 
 
@@ -125,14 +148,19 @@ def cip_domain(domain, key, stop=None):
             time.sleep(3)
     d = _get(f"/v1/domain/lite/report/{urllib.parse.quote(str(scan_id))}", None, key).get("data") or {}
     summ, cls = d.get("summary") or {}, d.get("classification") or {}
-    level = cip_level(d.get("domain_score", ""))
-    parts = [f"score du domaine {d.get('domain_score') or '-'}"]
+    if not isinstance(summ, dict):
+        summ = {}
+    if not isinstance(cls, dict):
+        cls = {}
+    score = score_text(d.get("domain_score"))
+    level = cip_level(score)
+    parts = [f"score du domaine {score or '-'}"]
     types = _types(cls.get("domain_type"))
     if any(t in ("malware", "phishing") for t in types):
         level = worse(level, "critique")
     if types:
         parts.append("catégorie " + ", ".join(types))
-    prob = summ.get("url_phishing_prob") or 0
+    prob = num(summ.get("url_phishing_prob"))
     if prob:
         parts.append(f"probabilité de phishing {prob:.0f} %")
         if prob >= 70:
@@ -142,8 +170,9 @@ def cip_domain(domain, key, stop=None):
         level = worse(level, "haute")
     if summ.get("punycode"):
         parts.append("punycode")
-    ab = summ.get("abuse_record") or {}
-    if sum(ab.get(k, 0) or 0 for k in ("critical", "dangerous", "moderate")):
+    ab = summ.get("abuse_record") if isinstance(summ.get("abuse_record"), dict) else {}
+    ab = {k: int(num(ab.get(k))) for k in ("critical", "dangerous", "moderate")}
+    if sum(ab.values()):
         parts.append(f"IP liées signalées : {ab.get('critical', 0)} critique(s), {ab.get('dangerous', 0)} "
                      f"dangereuse(s), {ab.get('moderate', 0)} modérée(s)")
     return " ; ".join(parts), level
@@ -202,7 +231,7 @@ def check_criminalip(reps, names, exposures, results, key, max_ips=DEFAULT_IPS, 
             reps.append(r)
         try:
             r["criminalip"], r["criminalip_level"] = cip_domain(d, key, stop)
-        except (CIPError, OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - an unexpected answer must not stop the scan
             r["errors"].append(str(exc))
             log(f"[criminalip] {d} : {exc}")
             halt = getattr(exc, "stop", False)
@@ -211,7 +240,7 @@ def check_criminalip(reps, names, exposures, results, key, max_ips=DEFAULT_IPS, 
             break
         try:
             s, level = cip_ip(ip, key)
-        except (CIPError, OSError, ValueError) as exc:
+        except Exception as exc:  # noqa: BLE001 - an unexpected answer must not stop the scan
             log(f"[criminalip] {ip} : {exc}")
             halt = getattr(exc, "stop", False)
             continue

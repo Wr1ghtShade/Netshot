@@ -3,6 +3,25 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.21] - 2026-12-02
+
+### Corrigé
+- **Criminal IP : le scan s'arrêtait sur `AttributeError: 'dict' object has no attribute 'lower'`**
+  sans écrire le rapport HTML ni les exports. L'API renvoie parfois `domain_score` sous forme
+  d'objet (`{"score": "Low", "score_num": 1, ...}`) et non de texte. Les champs du rapport de domaine
+  et de l'analyse d'IP sont maintenant lus de façon tolérante : `domain_score` en texte, nombre,
+  objet ou liste ; `url_phishing_prob`, `abuse_record*` en nombre, texte (« 72 % ») ou objet ;
+  `domain_type` en texte, liste ou liste d'objets ; `score`, `issues`, `summary`, `classification`
+  ignorés s'ils n'ont pas la forme attendue.
+- Toute erreur inattendue d'une analyse Criminal IP (domaine ou IP) est consignée dans le journal
+  et sur la ligne de réputation, puis le scan continue.
+- **Le rapport est désormais toujours écrit** : les étapes après la capture (enrichissement,
+  réputation, TLS, takeover, CVE des technologies, cloud, découverte) passent par `_step()`, qui
+  consigne une erreur inattendue (« [étape] erreur inattendue, étape ignorée : … » + fin de la pile)
+  et poursuit avec un résultat vide.
+
+Fichiers : `core/criminalip.py` (`score_text`, `num`, `_types`), `core/scan.py` (`_step`), CHANGELOG.
+
 ## [1.2.20] - 2026-11-18
 
 ### Ajouté
