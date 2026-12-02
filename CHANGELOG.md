@@ -3,6 +3,18 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.22] - 2026-12-02
+
+### Modifié
+- **Captures rangées dans un sous-dossier `captures/`** : le dossier du scan ne garde à la racine que
+  `report.html`, les CSV, `results.json`, `results.xlsx` et `defectdojo.json`. Les captures des
+  services et des dossiers (`*_dir_*.png`) vont dans `captures/`, créé au début du scan.
+- La colonne « Fichier » (CSV, Excel, `results.json`) donne le chemin relatif `captures/<nom>.png` :
+  les liens et images du rapport HTML restent valides si l'on déplace le dossier du scan entier.
+- Les scans déjà faits ne sont pas déplacés.
+
+Fichiers : `core/scan.py` (constante `CAPTURES`), README, CHANGELOG.
+
 ## [1.2.21] - 2026-12-02
 
 ### Corrigé

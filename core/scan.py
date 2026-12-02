@@ -118,6 +118,9 @@ BOT_UAS = {
 USER_AGENTS = {**BROWSER_UAS, **BOT_UAS}
 
 
+# screenshots go in this subfolder; reports, CSV and JSON stay at the root of the scan folder
+CAPTURES = "captures"
+
 def resolve_user_agents(values):
     """Turn --ua values into [(name, ua_string)]. Accepts names, 'browsers', 'bots', 'all',
     or any other text as a literal User-Agent. Empty list = Chromium's own UA."""
@@ -371,7 +374,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
             last_err = ""
             for scheme in schemes:
                 url = build_url(host, port, scheme)
-                out_file = args.output / f"{safe_name(host)}_{port}_{scheme}{suffix}.png"
+                out_file = args.output / CAPTURES / f"{safe_name(host)}_{port}_{scheme}{suffix}.png"
                 await limiter.wait(stop)
                 if stop and stop.is_set():
                     break
@@ -382,7 +385,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
                                  shot_label(host, port, u, final, status, n))
                     info = await capture(context, url, out_file, args.page_timeout, label,
                                          getattr(args, "web", None))
-                    row = {"host": host, "port": port, "ua": ua_name, "url": url, "file": out_file.name, **info}
+                    row = {"host": host, "port": port, "ua": ua_name, "url": url, "file": f"{CAPTURES}/{out_file.name}", **info}
                     results.append(row)
                     first_row = first_row or row
                     extra = ""
@@ -452,7 +455,7 @@ async def probe_service_dirs(host, port, base_url, args, context, results, log, 
             return
         path = urllib.parse.urlsplit(url).path.strip("/")
         scheme = urllib.parse.urlsplit(url).scheme
-        out_file = args.output / f"{safe_name(host)}_{port}_{scheme}_dir_{safe_name(path)}.png"
+        out_file = args.output / CAPTURES / f"{safe_name(host)}_{port}_{scheme}_dir_{safe_name(path)}.png"
         label = None
         if getattr(args, "label", True):
             label = lambda final, status, u=url: shot_label(host, port, u, final, status, "default")
@@ -465,7 +468,7 @@ async def probe_service_dirs(host, port, base_url, args, context, results, log, 
         if "index-of" not in tags:
             info["tags"] = ["index-of"] + tags
         results.append({"host": host, "port": port, "ua": "dossier", "dir": True, "url": url,
-                        "file": out_file.name, **info})
+                        "file": f"{CAPTURES}/{out_file.name}", **info})
         log(f"[dir] {url}  {info['status']}  Index of : liste de fichiers")
         if on_shot:
             on_shot(str(out_file), url, info["status"], info["title"], "dossier")
@@ -751,7 +754,7 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
         log(f"[proxy] pages, favicons et dossiers via {proxy['server']}"
             f"{' ; test des ports via SOCKS5' if proxy['scheme'] == 'socks5' else ' ; test des ports en direct'}. "
             "Analyse TLS, enrichissement et NVD restent en direct.")
-    args.output.mkdir(parents=True, exist_ok=True)
+    (args.output / CAPTURES).mkdir(parents=True, exist_ok=True)
     results = []
     counter = {"done": 0}
     web_ports = [443]

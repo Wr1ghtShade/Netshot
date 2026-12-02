@@ -524,7 +524,7 @@ Chaque scan crée un sous-dossier `scan_<domaine>_<date>` (ex. `scan_guifort.ovh
 
 Le dossier de sortie contient :
 
-- un PNG par service et par user agent : `<hôte>_<port>_<http|https>[_<ua>].png` ;
+- un PNG par service et par user agent, dans le sous-dossier `captures/` : `captures/<hôte>_<port>_<http|https>[_<ua>].png` (rapports, CSV, JSON et Excel restent à la racine du dossier du scan) ;
 - `report.html` : captures groupées par `hôte:port`, avec les différences entre UA signalées, et une
   barre de filtres qui reste en haut de l'écran : recherche (URL, titre, techno, tag), code HTTP,
   repère et technologie ;
