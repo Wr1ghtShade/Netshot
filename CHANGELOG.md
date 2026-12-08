@@ -3,6 +3,28 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.23] - 2026-12-08
+
+### Corrigé
+- **« Arrêter » ne stoppait pas la capture** : le compteur X/X continuait de défiler. Chaque
+  vérification encore en attente testait son port (délai de connexion) avant de voir l'arrêt ;
+  sur une plage filtrée, cela pouvait durer plusieurs minutes (banc d'essai : 1 280 vérifications,
+  port filtré simulé à 2 s → 252 s après « Arrêter » en 1.2.22, 0,2 s en 1.2.23).
+  - Les vérifications sont des tâches asyncio ; un guetteur annule toutes celles qui ne sont pas
+    finies dès l'appui (pages en cours de chargement comprises) et consigne
+    « [stop] N vérification(s) annulée(s) » ; le compteur passe directement à X/X.
+  - `process()` regarde l'arrêt avant et juste après l'entrée dans le sémaphore.
+  - Une erreur inattendue d'une vérification est consignée (« [!] erreur sur une vérification »)
+    au lieu d'arrêter le scan. Rapports et exports sont écrits avec ce qui a été capturé.
+
+### Modifié
+- **Dossier de sortie par défaut de l'interface renommé `screenshots` → `projets-netshot`**
+  (à la racine du projet en Python, à côté de l'exe en Go). Les scans existants restent dans
+  `screenshots` ; `.gitignore` ignore les deux noms. Le défaut de la ligne de commande
+  (`-o`, `screenshots_<date>`) ne change pas.
+
+Fichiers : `core/scan.py` (`main_async`, `process`), `core/gui.py`, `.gitignore`, README, CHANGELOG.
+
 ## [1.2.22] - 2026-12-02
 
 ### Modifié

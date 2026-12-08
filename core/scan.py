@@ -350,7 +350,13 @@ class RateLimiter:
 
 
 async def process(host, port, args, contexts, sem, results, counter, log, stop, limiter, on_shot):
+    if stop and stop.is_set():
+        counter["done"] += 1
+        return
     async with sem:
+        if stop and stop.is_set():
+            counter["done"] += 1
+            return
         if getattr(args, "stealth", False) and not (stop and stop.is_set()):
             # random pause before the connection, cut short by Arrêter
             end = time.monotonic() + stealth_pick(args.stealth_delay)
@@ -801,7 +807,25 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
                     print(f"    ... {counter['done']}/{total} checked, {len(results)} found", file=sys.stderr)
 
         prog = asyncio.create_task(progress())
-        await asyncio.gather(*tasks)
+        running = [asyncio.create_task(t) for t in tasks]
+
+        async def watch_stop():
+            # Arrêter cancels every check not finished yet: the pages being loaded are closed and the
+            # waiting checks never start (before, each one still tested its port, so the counter kept going)
+            while not (stop and stop.is_set()):
+                await asyncio.sleep(0.3)
+            pending = [t for t in running if not t.done()]
+            for t in pending:
+                t.cancel()
+            log(f"[stop] {len(pending)} vérification(s) annulée(s)")
+            counter["done"] = total
+
+        watcher = asyncio.create_task(watch_stop()) if stop else None
+        for res in await asyncio.gather(*running, return_exceptions=True):
+            if isinstance(res, Exception):
+                log(f"[!] erreur sur une vérification : {type(res).__name__}: {res}")
+        if watcher:
+            watcher.cancel()
         prog.cancel()
         for _, context in contexts:
             await context.close()

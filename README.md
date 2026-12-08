@@ -36,7 +36,7 @@ netshot/
 │   └── defectdojo.py     export DefectDojo (Generic Findings Import)
 ├── assets/               icon.png, icon-32.png (logo radar), subdomains.txt (dictionnaire DNS), dirs.txt (dossiers courants), files.txt (fichiers sensibles)
 ├── examples/             targets.example.txt
-└── screenshots/          sorties de l'interface graphique
+└── projets-netshot/      sorties de l'interface graphique (anciennement screenshots/)
 ```
 
 Les commandes se lancent depuis le dossier `netshot`.
@@ -460,7 +460,7 @@ Dans l'ordre du déroulé d'une reconnaissance :
   Clic sur l'aperçu pour ouvrir l'image, **Effacer** pour le vider (le fichier PNG reste dans le dossier).
 
 Chaque scan crée un sous-dossier `scan_<domaine>_<date>` (ex. `scan_guifort.ovh_20261114_095743`) dans le dossier de sortie
-(le domaine commun des noms scannés, ou la cible quand il n'y en a qu'une : `scan_10.0.0.0-24_…` ; sinon `scan_<date>`) (par défaut `netshot\screenshots\`).
+(le domaine commun des noms scannés, ou la cible quand il n'y en a qu'une : `scan_10.0.0.0-24_…` ; sinon `scan_<date>`) (par défaut `netshot\projets-netshot\`).
 
 #### 🧰 Partout
 

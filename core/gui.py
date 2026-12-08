@@ -503,7 +503,7 @@ class NetshotApp:
         option(active, self.udp, "Services UDP", "DNS, NTP, SNMP, IKE, OpenVPN, SSDP", True)
 
         # Folded settings: a header button with a one-line summary, the fields once opened
-        self.outdir = tk.StringVar(value=str(HERE / "screenshots"))
+        self.outdir = tk.StringVar(value=str(HERE / "projets-netshot"))
         self.concurrency = tk.IntVar(value=10)
         self.connect_timeout = tk.DoubleVar(value=1.5)
         self.page_timeout = tk.DoubleVar(value=15)
