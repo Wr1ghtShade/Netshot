@@ -46,7 +46,6 @@ import html
 import ipaddress
 import re
 import random
-import time
 import sys
 import urllib.parse
 from datetime import datetime
@@ -64,7 +63,9 @@ from .webinfo import (TAGS, WEB_CSS, card_extras, detect_tech, dir_words, probe_
 from .enrich import vuln_badges
 from .export import build_sheets, write_json, write_xlsx
 from .pagecheck import PAGE_RESOURCES_JS, analyze_resources, detect_waf, page_checks_section, page_issues, probe_waf
-from .stealth import apply_stealth, estimate as stealth_estimate, fmt_duration, parse_stealth_delay, pick as stealth_pick
+from .pace import PACER
+from .stealth import (PROFILES, apply_discreet, apply_stealth, estimate as stealth_estimate, fmt_duration,
+                      parse_stealth_delay)
 from .defectdojo import build_defectdojo, write_defectdojo
 from .cloud import cloud_domains, cloud_section, discover_cloud, finish_cloud, write_cloud_csv
 from .discover import (cert_pivot, collect_risks, extra_sections, new_extra, org_pivot, risks_section,
@@ -337,6 +338,9 @@ class RateLimiter:
         self.next_time = 0.0
 
     async def wait(self, stop=None):
+        if PACER.active:  # discreet and stealth profiles: the shared random pace
+            await PACER.await_slot(stop)
+            return
         if self.interval <= 0:
             return
         async with self.lock:
@@ -357,11 +361,9 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
         if stop and stop.is_set():
             counter["done"] += 1
             return
-        if getattr(args, "stealth", False) and not (stop and stop.is_set()):
-            # random pause before the connection, cut short by Arrêter
-            end = time.monotonic() + stealth_pick(args.stealth_delay)
-            while time.monotonic() < end and not (stop and stop.is_set()):
-                await asyncio.sleep(min(0.5, end - time.monotonic()))
+        if PACER.active and not (stop and stop.is_set()):
+            # discreet and stealth profiles: random pause before the connection, cut short by Arrêter
+            await PACER.await_slot(stop)
         proxy = getattr(args, "proxy", None)
         if proxy and proxy["scheme"] == "socks5":
             is_open = await socks5_port_open(proxy, host, port, args.connect_timeout + 2)
@@ -418,6 +420,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
                 break
         web = getattr(args, "web", None)
         if first_row and web is not None and not (stop and stop.is_set()):
+            await limiter.wait(stop)
             first_row["well_known"] = await well_known(contexts[0][1], base_url, args.page_timeout)
             if first_row["well_known"].get("robots"):
                 log(f"[robots] {base_url}robots.txt : {len(first_row['well_known']['robots'])} chemin(s)")
@@ -432,6 +435,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
             for f in found:
                 log(f"[fichier] {f['url']}  {f['severity']}")
         if not first_row and web is not None and not (stop and stop.is_set()):
+            await limiter.wait(stop)
             await identify_service(host, port, args, results, log)
         if base_url and getattr(args, "dirs", None) and not (stop and stop.is_set()):
             await probe_service_dirs(host, port, base_url, args, contexts[0][1], results, log, stop,
@@ -707,8 +711,22 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
     optional callbacks (used by the GUI)."""
     if async_playwright is None:
         raise RuntimeError(PLAYWRIGHT_MISSING)
-    if getattr(args, "stealth", False):
+    profile = getattr(args, "profile", None) or ("furtif" if getattr(args, "stealth", False) else "standard")
+    if profile not in PROFILES:
+        raise ValueError(f"profil inconnu {profile!r} : {', '.join(PROFILES)}")
+    args.profile, args.stealth = profile, profile == "furtif"
+    if profile == "furtif":
         apply_stealth(args, BROWSER_UAS, log)
+    elif profile == "discret":
+        apply_discreet(args, BROWSER_UAS, log)
+    PACER.configure(args.stealth_delay if profile != "standard" else None, stop)
+    try:
+        return await _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tls)
+    finally:
+        PACER.configure(None)  # the standalone tools (TLS tab...) are never slowed
+
+
+async def _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tls):
     excl = getattr(args, "exclusions", None)
     if excl:
         hosts = await asyncio.to_thread(excl.filter, hosts, log)
@@ -792,9 +810,9 @@ async def main_async(args, hosts, ports, log=print, stop=None, on_progress=None,
         tasks = [process(h, p, saas_args if h in web_only else args, contexts, sem, results, counter, log, stop,
                          limiter, on_shot)
                  for h in hosts for p in (web_ports if h in web_only else ports)]
-        if getattr(args, "stealth", False):
+        if args.profile != "standard":
             random.shuffle(tasks)  # under a semaphore of 1, the list order is the order of the checks
-            log(f"[furtif] {len(tasks)} vérification(s) : environ "
+            log(f"[{args.profile}] {len(tasks)} vérification(s) : environ "
                 f"{fmt_duration(stealth_estimate(len(tasks), args.stealth_delay))} pour les seuls tests de ports")
 
         async def progress():
@@ -948,12 +966,15 @@ def main():
     ap.add_argument("--no-cloud", action="store_true",
                     help="do not look for the cloud and SaaS footprint of the domains (Microsoft 365 tenant, SaaS, "
                          "AWS / Azure / GCP / Cloudflare IPs)")
-    ap.add_argument("--stealth", action="store_true",
-                    help="stealth mode: one check at a time, random pause before each connection, random order, "
-                         "browser User-Agent; no folders, files, WAF probe, UDP, TLS analysis, IPv6 parity nor "
-                         "certificate pivot")
-    ap.add_argument("--stealth-delay", default="3-8", metavar="MIN-MAX",
-                    help="stealth mode: random pause before each TCP connection, in seconds (default: 3-8)")
+    ap.add_argument("--profile", choices=list(PROFILES), default="standard",
+                    help="scan profile: standard (the options as set); discret (every test kept, active ones "
+                         "included, but one at a time with a random pause before each connection, random order, "
+                         "browser User-Agent); furtif (same pace, without the active tests: no folders, files, WAF "
+                         "probe, UDP, TLS analysis, IPv6 parity nor certificate pivot)")
+    ap.add_argument("--stealth", action="store_true", help="same as --profile furtif")
+    ap.add_argument("--stealth-delay", default="", metavar="MIN-MAX",
+                    help="discret and furtif profiles: random pause before each connection, in seconds "
+                         "(default: 2-5 discret, 3-8 furtif)")
     ap.add_argument("--no-pivot", action="store_true",
                     help="do not read the certificate names of the targets nor search crt.sh and RDAP for the "
                          "organisation")
@@ -1084,7 +1105,9 @@ def main():
     args.cloud_targets = args.add_discovered
     args.pivot = not args.no_pivot
     try:
-        args.stealth_delay = parse_stealth_delay(args.stealth_delay)
+        if args.stealth:
+            args.profile = "furtif"
+        args.stealth_delay = parse_stealth_delay(args.stealth_delay, args.profile)
     except ValueError as exc:
         ap.error(str(exc))
     args.ipv6_parity = not args.no_ipv6_parity

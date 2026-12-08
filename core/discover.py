@@ -32,6 +32,7 @@ import urllib.request
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
+from .pace import PACER
 from .sources import get_json, is_internal_ip, registrable_domain
 
 SEVERITY_RANK = {"critique": 0, "haute": 1, "moyenne": 2, "info": 3}
@@ -74,6 +75,7 @@ def peek_cert(host):
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     try:
+        PACER.wait()
         with socket.create_connection((host.strip("[]"), 443), timeout=4) as raw:
             with ctx.wrap_socket(raw, server_hostname=None if _is_ip(host) else host) as s:
                 s.settimeout(5)
@@ -305,6 +307,7 @@ UDP_PROBES = [
 
 def _udp_ask(ip, port, payload):
     for _ in range(2):
+        PACER.wait()
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 s.settimeout(2)
@@ -355,6 +358,7 @@ def has_ipv6():
 
 
 def _open(ip, port, timeout):
+    PACER.wait()
     try:
         with socket.create_connection((ip, port), timeout=timeout):
             return True

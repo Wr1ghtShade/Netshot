@@ -37,7 +37,7 @@ from . import scan as netshot
 from . import sources
 from .criminalip import DEFAULT_DOMAINS as CIP_DEFAULT_DOMAINS, DEFAULT_IPS as CIP_DEFAULT_IPS
 from .sources import registrable_domain
-from .stealth import estimate as stealth_estimate, fmt_duration, parse_stealth_delay
+from .stealth import PROFILES, default_delay, estimate as stealth_estimate, fmt_duration, parse_stealth_delay
 from . import theme
 from . import tls as netshot_tls
 
@@ -458,17 +458,23 @@ class NetshotApp:
             self.option_buttons[str(var)] = btn
             return box
 
-        # Stealth mode: for an authorised test of the client's detection (IDS, WAF, SOC)
-        stealth = ttk.LabelFrame(side, text="MODE FURTIF", padding=(10, 4, 10, 8))
-        stealth.pack(fill="x", pady=(0, 8))
-        self.stealth = tk.BooleanVar(value=False)
-        self.stealth_delay = tk.StringVar(value="3-8")
-        option(stealth, self.stealth, "Lent et discret", "1 test à la fois, pauses et ordre aléatoires, "
-                                                          "UA Chrome")
-        self.stealth_row = ttk.Frame(stealth)
+        # Scan profile: discret and furtif are for an authorised test of the client's detection (IDS, WAF, SOC)
+        prof = ttk.LabelFrame(side, text="PROFIL DE SCAN", padding=(10, 4, 10, 8))
+        prof.pack(fill="x", pady=(0, 8))
+        self.profile = tk.StringVar(value="standard")
+        self.profile_label = tk.StringVar(value=PROFILES["standard"])
+        self.stealth_delay = tk.StringVar(value="")
+        combo = ttk.Combobox(prof, textvariable=self.profile_label, values=list(PROFILES.values()), state="readonly")
+        combo.pack(fill="x")
+        combo.bind("<<ComboboxSelected>>", lambda _e: self.profile.set(
+            next(k for k, v in PROFILES.items() if v == self.profile_label.get())))
+        self.profile_help = ttk.Label(prof, style="Muted.TLabel", wraplength=340, justify="left")
+        self.profile_help.pack(anchor="w", pady=(4, 0))
+        self.stealth_row = ttk.Frame(prof)
         ttk.Label(self.stealth_row, text="Pause avant chaque connexion (s, min-max)", style="Muted.TLabel").pack(side="left")
         ttk.Entry(self.stealth_row, textvariable=self.stealth_delay, width=7).pack(side="left", padx=(6, 0))
-        self.stealth.trace_add("write", lambda *_: self.apply_stealth_ui())
+        self._last_profile = "standard"
+        self.profile.trace_add("write", lambda *_: self.apply_stealth_ui())
 
         passive = ttk.LabelFrame(side, text="ANALYSE PASSIVE", style="Passive.TLabelframe", padding=(10, 4, 10, 8))
         passive.pack(fill="x")
@@ -1505,7 +1511,7 @@ class NetshotApp:
             return
         exclusions = read_exclusions([self.exclude.get()])
         try:
-            stealth_delay = parse_stealth_delay(self.stealth_delay.get())
+            stealth_delay = parse_stealth_delay(self.stealth_delay.get(), self.profile.get())
         except ValueError as exc:
             messagebox.showerror("NetShot", str(exc))
             return
@@ -1521,11 +1527,11 @@ class NetshotApp:
         hosts = netshot.parse_targets(items)
         user_agents = self.selected_uas()
         checks = len(hosts) * len(ports)
-        if self.stealth.get():
+        if self.profile.get() != "standard":
             duration = stealth_estimate(checks, stealth_delay)
             if duration > 7200 and not messagebox.askyesno(
-                    "NetShot", f"Mode furtif : {len(hosts)} hôtes x {len(ports)} ports = environ {fmt_duration(duration)} "
-                               "rien que pour les tests de ports.\nContinuer ?"):
+                    "NetShot", f"Profil {self.profile.get()} : {len(hosts)} hôtes x {len(ports)} ports = environ "
+                               f"{fmt_duration(duration)} rien que pour les tests de ports.\nContinuer ?"):
                 return
         elif checks > 5000 and not messagebox.askyesno(
                 "netshot", f"{len(hosts)} hôtes x {len(ports)} ports = {checks} tests.\nContinuer ?"):
@@ -1539,7 +1545,7 @@ class NetshotApp:
                                width=width, height=height, enrich=self.enrich.get(),
                                reputation=self.reputation.get(), cloud=self.cloud.get(),
                                cloud_targets=self.add_discovered.get(), pivot=self.pivot.get(), ipv6_parity=self.ipv6_parity.get(),
-                               udp=self.udp.get(), keys=dict(self.keys), stealth=self.stealth.get(),
+                               udp=self.udp.get(), keys=dict(self.keys), profile=self.profile.get(),
                                stealth_delay=stealth_delay,
                                tls=self.tls_scan.get(), label=self.label_shots.get(),
                                dirs=dir_words() if self.probe_dirs.get() else None,
@@ -1591,11 +1597,29 @@ class NetshotApp:
         self.write_log("[stop] arrêt demandé : les étapes en cours se terminent, les suivantes sont sautées")
         self.root.after(15000, self._stop_watch, 15)
 
+    PROFILE_HELP = {
+        "standard": "Les options telles que réglées ci-dessous.",
+        "discret": "Tous les tests, actifs compris (dossiers, fichiers, sonde WAF, TLS, UDP, IPv6), "
+                   "1 à la fois, pause aléatoire avant chaque connexion, ordre aléatoire, UA Chrome. Long.",
+        "furtif": "Le plus lent et le plus discret : 1 test à la fois, pauses et ordre aléatoires, UA Chrome, "
+                  "tests actifs désactivés.",
+    }
+
     def apply_stealth_ui(self):
-        """Stealth mode locks the noisy options off (the scan drops them anyway)."""
-        on = self.stealth.get()
-        if on:
-            self.stealth_row.pack(fill="x", pady=(2, 0))
+        """Shows the profile's help and pause; the stealth profile locks the noisy options off (the scan
+        drops them anyway)."""
+        p = self.profile.get()
+        self.profile_label.set(PROFILES[p])
+        self.profile_help.configure(text=self.PROFILE_HELP[p])
+        # the pause follows the profile's default unless the user typed another one
+        old = self._last_profile
+        cur = self.stealth_delay.get().strip()
+        if p != "standard" and (not cur or (old != "standard" and cur == "%g-%g" % default_delay(old))):
+            self.stealth_delay.set("%g-%g" % default_delay(p))
+        self._last_profile = p
+        on = p == "furtif"
+        if p != "standard":
+            self.stealth_row.pack(fill="x", pady=(4, 0))
         else:
             self.stealth_row.pack_forget()
         for var in (self.probe_dirs, self.probe_files, self.waf_probe, self.udp, self.tls_scan, self.ipv6_parity):

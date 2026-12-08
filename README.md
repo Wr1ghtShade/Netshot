@@ -32,7 +32,8 @@ netshot/
 │   ├── criminalip.py     Criminal IP : analyse de domaine et score des IP (crédits plafonnés)
 │   ├── cloud.py          empreinte cloud et SaaS : tenant M365, SaaS, plages AWS / Azure / GCP
 │   ├── discover.py       certificats, crt.sh, blocs RDAP, UDP, IPv6, GitHub, « Top risques »
-│   ├── stealth.py        mode furtif
+│   ├── stealth.py        profils de scan (discret, furtif)
+│   ├── pace.py           rythme partagé des connexions (profils discret et furtif)
 │   └── defectdojo.py     export DefectDojo (Generic Findings Import)
 ├── assets/               icon.png, icon-32.png (logo radar), subdomains.txt (dictionnaire DNS), dirs.txt (dossiers courants), files.txt (fichiers sensibles)
 ├── examples/             targets.example.txt
@@ -334,24 +335,29 @@ Section « Empreinte cloud et SaaS » en tête du rapport, `cloud.csv`, onglet �
 Comme pour l'empreinte cloud, rien n'est ajouté au scan sans `--add-discovered`. Sections du rapport,
 `discovery.csv`, onglet « Découverte » de `results.xlsx`, clé `discovery` de `results.json`.
 
-### 🥷 Mode furtif
+### 🥷 Profils de scan : standard, discret, furtif
 
-Pour tester la détection du client (IDS, WAF, SOC) dans le cadre d'un audit **autorisé** :
-`--stealth` (ou « Mode furtif » dans l'interface) fait le scan le plus lent et le plus discret
-possible.
+Pour tester la détection du client (IDS, WAF, SOC) dans le cadre d'un audit **autorisé**,
+`--profile` (ou « Profil de scan » dans l'interface) choisit le rythme du scan :
 
-| Réglage | Mode normal | Mode furtif |
-|---|---|---|
-| Vérifications en parallèle | 10 | **1** |
-| Pause avant chaque connexion TCP | aucune | **aléatoire, 3 à 8 s** (`--stealth-delay 3-8`) |
-| Ordre des tests | hôte par hôte, port par port | **hôtes et ports mélangés** |
-| Pause entre deux pages | `--d` | au moins la pause maximale |
-| User-Agent | celui du navigateur sans interface (« HeadlessChrome ») ou ceux choisis | **Chrome Windows ordinaire**, aucun robot |
-| Dossiers, fichiers sensibles, sonde WAF, UDP, analyse TLS, parité IPv6, lecture des certificats | selon les options | **coupés** |
-| Enrichissement, réputation, empreinte cloud, crt.sh, RDAP (ne touchent pas la cible) | selon les options | inchangés |
+| Réglage | Standard | **Discret** (`--profile discret`) | **Furtif** (`--profile furtif` ou `--stealth`) |
+|---|---|---|---|
+| Vérifications en parallèle | 10 | **1** | **1** |
+| Pause avant chaque connexion à une cible | aucune (`--d` entre deux pages) | **aléatoire, 2 à 5 s** | **aléatoire, 3 à 8 s** |
+| Connexions rythmées | — | ports, pages, robots/sitemap, bannières, dossiers, fichiers, sonde WAF, poignées de main TLS, sondes UDP, parité IPv6, certificats | ports, pages |
+| Ordre | hôte par hôte, port par port | **hôtes, ports, dossiers et fichiers mélangés** | hôtes et ports mélangés |
+| User-Agent | celui du navigateur sans interface ou ceux choisis | **Chrome Windows ordinaire** | **Chrome Windows ordinaire** |
+| Tests actifs (dossiers, fichiers sensibles, sonde WAF, UDP, analyse TLS, parité IPv6, lecture des certificats) | selon les options | **conservés, ralentis** | **coupés** |
+| Enrichissement, réputation, cloud, crt.sh, RDAP (ne touchent pas la cible) | selon les options | inchangés | inchangés |
 
-Le journal annonce la durée estimée des seuls tests de ports (au-delà de 2 h, l'interface demande
-confirmation). Exemple : 1 hôte x 5 ports ≈ 30 s ; un /24 x 5 ports ≈ 2 h 20 min.
+`--stealth-delay MIN-MAX` change la pause des deux profils. Le rythme est partagé par toutes les
+connexions vers les cibles : deux connexions sont toujours séparées d'une pause tirée au hasard,
+quel que soit le test. « Arrêter » coupe les pauses en cours.
+
+Le journal annonce la durée estimée des tests de ports et, en profil discret, le nombre de
+requêtes par service web (dossiers + fichiers + robots, sitemap, sonde WAF ≈ 170 avec les listes
+fournies, soit ~10 min par service à 2-5 s). L'analyse TLS ouvre une quinzaine de connexions par
+service https. Au-delà de 2 h de tests de ports, l'interface demande confirmation.
 
 ### 🐞 Export DefectDojo
 
@@ -496,8 +502,9 @@ Chaque scan crée un sous-dossier `scan_<domaine>_<date>` (ex. `scan_guifort.ovh
 | `--no-pivot` | ne lit pas les certificats et ne cherche ni crt.sh par organisation ni les blocs d'IP | découverte active |
 | `--udp` | sondes UDP (DNS, NTP, SNMP, IKE, OpenVPN, SSDP) | inactif |
 | `--no-ipv6-parity` | ne compare pas les ports en IPv4 et en IPv6 | parité active |
-| `--stealth` | mode furtif (voir plus haut) | inactif |
-| `--stealth-delay MIN-MAX` | pause aléatoire avant chaque connexion en mode furtif, en secondes | 3-8 |
+| `--profile standard\|discret\|furtif` | profil de scan (voir plus haut) | standard |
+| `--stealth` | identique à `--profile furtif` | inactif |
+| `--stealth-delay MIN-MAX` | pause aléatoire avant chaque connexion (profils discret et furtif), en secondes | 2-5 discret, 3-8 furtif |
 | `--criminalip-ips N` | IP publiques vérifiées par Criminal IP à chaque scan (clé `criminalip`) ; 0 = aucune | 5 |
 | `--criminalip-domains N` | domaines analysés par Criminal IP à chaque scan ; 0 = aucun | 1 |
 | `--no-analyze` | désactive l'analyse des pages (technologies, pages sensibles, en-têtes, favicon, pages similaires) | analyse active |

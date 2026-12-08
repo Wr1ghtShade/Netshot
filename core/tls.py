@@ -26,6 +26,8 @@ import warnings
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
+from .pace import PACER
+
 PROTO_ORDER = ["SSLv3", "TLS1.0", "TLS1.1", "TLS1.2", "TLS1.3"]
 PROTO_VERSIONS = {"SSLv3": 0x0300, "TLS1.0": 0x0301, "TLS1.1": 0x0302, "TLS1.2": 0x0303, "TLS1.3": 0x0304}
 
@@ -136,6 +138,7 @@ def _read_exact(sock, n):
 def probe(host, port, sni, version, suites, want_certs=False, groups=None, key_share=True):
     """Send a ClientHello; return the ServerHello info (dict) or None when refused."""
     try:
+        PACER.wait()
         sock = socket.create_connection((host, port), timeout=5)
     except OSError:
         return None
@@ -365,6 +368,7 @@ def default_handshake(host, port, sni):
     """Negotiated version/suite, ALPN and leaf certificate of a normal handshake."""
     ctx = _context()
     ctx.set_alpn_protocols(["h2", "http/1.1"])
+    PACER.wait()
     with socket.create_connection((host, port), timeout=6) as raw:
         with ctx.wrap_socket(raw, server_hostname=sni or None) as s:
             return {"negotiated": f"{s.version()} {s.cipher()[0]}", "alpn": s.selected_alpn_protocol() or "",
@@ -374,6 +378,7 @@ def default_handshake(host, port, sni):
 def check_trust(host, port, sni):
     """(trusted, error) against the system store (Windows store, so GPO-deployed CAs count)."""
     try:
+        PACER.wait()
         with socket.create_connection((host, port), timeout=6) as raw:
             with _context(verify=True).wrap_socket(raw, server_hostname=sni or None):
                 return True, ""

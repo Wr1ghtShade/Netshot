@@ -3,6 +3,40 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.24] - 2026-12-08
+
+### Ajouté
+- **Profils de scan** : `--profile standard|discret|furtif` en ligne de commande, liste
+  « Profil de scan » dans l'interface (à la place de l'interrupteur « Mode furtif »), avec une
+  ligne d'aide par profil.
+  - **Discret (nouveau)** : garde tous les tests, actifs compris (dossiers, fichiers sensibles,
+    sonde WAF, bannières, analyse TLS, UDP, parité IPv6, lecture des certificats), mais :
+    1 vérification à la fois ; pause aléatoire avant **chaque** connexion à une cible (2 à 5 s par
+    défaut) ; hôtes, ports, dossiers et fichiers dans un ordre aléatoire ; un seul User-Agent
+    (Chrome Windows). Le journal annonce les tests actifs conservés et le nombre de requêtes par
+    service web avec la durée estimée.
+  - **Furtif** : comportement inchangé (tests actifs coupés) ; `--stealth` reste un alias.
+  - `--stealth-delay` règle la pause des deux profils ; vide = 2-5 (discret) ou 3-8 (furtif).
+    Dans l'interface, la pause suit le défaut du profil tant qu'on ne l'a pas modifiée.
+- **Rythme partagé des connexions** (`pace`) : chaque connexion vers une cible réserve le créneau
+  suivant, séparé du précédent d'une pause tirée au hasard, quel que soit le fil ou le test (ports,
+  pages, robots/sitemap, bannières, dossiers, fichiers, sonde WAF, poignées de main TLS, sondes UDP,
+  parité IPv6, certificats). « Arrêter » coupe les pauses. Éteint en profil standard et remis à
+  zéro en fin de scan : les outils indépendants (onglet Certificats…) ne sont jamais ralentis.
+
+### Modifié
+- Profil furtif : l'écart entre deux pages est désormais tiré au hasard dans la plage (au lieu
+  d'au moins la pause maximale), comme pour les ports.
+- robots.txt / sitemap.xml et la lecture des bannières passent aussi par le limiteur de débit
+  (`--d` en profil standard).
+- README : section « Profils de scan » (tableau comparatif) et options `--profile`, `--stealth`,
+  `--stealth-delay`.
+
+Vérifié : interface (capture), scan de démonstration en profil discret avec fichiers, sonde WAF
+et analyse TLS (14 connexions TLS rythmées, note A+), profils furtif et standard inchangés.
+
+Fichiers : `core/pace.py` (nouveau), `core/stealth.py` (`PROFILES`, `apply_discreet`, `default_delay`), `core/scan.py` (`main_async`/`_main_async`, `RateLimiter`, `process`, `--profile`), `core/tls.py`, `core/discover.py`, `core/gui.py`, README, CHANGELOG.
+
 ## [1.2.23] - 2026-12-08
 
 ### Corrigé
