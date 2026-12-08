@@ -33,7 +33,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 from .pace import PACER
-from .sources import get_json, is_internal_ip, registrable_domain
+from .sources import bounded_map, get_json, is_internal_ip, registrable_domain
 
 SEVERITY_RANK = {"critique": 0, "haute": 1, "moyenne": 2, "info": 3}
 CERT_ORG_SKIP = ["cloudflare", "amazon", "google", "microsoft", "akamai", "fastly", "automattic", "github",
@@ -94,12 +94,20 @@ def peek_cert(host):
     return names, orgs
 
 
-def cert_pivot(hosts, own, ext, log=print, stop=None):
+PIVOT_BUDGET = 60  # seconds for the certificates, then for crt.sh: what has not answered is skipped
+
+
+def cert_pivot(hosts, own, ext, log=print, stop=None, budget=PIVOT_BUDGET):
     """Reads the certificates of the targets; returns the names of the organisation's domains to add."""
     targets = hosts[:300]
-    with ThreadPoolExecutor(32) as pool:
-        peeks = list(pool.map(lambda h: ([], []) if stop and stop.is_set() else peek_cert(h), targets))
+    got, late = bounded_map(peek_cert, targets, 32, budget, stop)
+    if late and not (stop and stop.is_set()):
+        log(f"[pivot] {late} certificat(s) sans réponse en {budget:.0f} s : ignorés, on continue")
+    peeks = [got.get(h) or ([], []) for h in targets]
     known = {h.lower() for h in hosts}
+    sans = [n.lower().removeprefix("*.") for names, _ in peeks for n in names]
+    resolved, _ = bounded_map(_resolves, [n for n in sans if n and "." in n and n not in known
+                                          and registrable_domain(n) in own], 16, 20, stop)
     add, seen = [], set()
     for host, (names, orgs) in zip(targets, peeks):
         for o in orgs:
@@ -111,7 +119,7 @@ def cert_pivot(hosts, own, ext, log=print, stop=None):
                 continue
             seen.add(n)
             p = {"name": n, "via": f"certificat de {host}:443", "added": False}
-            if registrable_domain(n) in own and _resolves(n):
+            if registrable_domain(n) in own and resolved.get(n):
                 p["added"] = True
                 add.append(n)
                 known.add(n)
@@ -121,11 +129,11 @@ def cert_pivot(hosts, own, ext, log=print, stop=None):
     return add
 
 
-def crtsh_org(org):
+def crtsh_org(org, timeout=45):
     """Registrable domains certified under the organisation name org (crt.sh O=), most frequent first."""
     url = "https://crt.sh/?O=" + urllib.parse.quote(org) + "&output=json&exclude=expired"
     count = Counter()
-    for row in get_json("crt.sh", url, timeout=45) or []:
+    for row in get_json("crt.sh", url, timeout=timeout) or []:
         for n in (row.get("name_value") or "").split("\n") + [row.get("common_name") or ""]:
             n = n.strip().removeprefix("*.").strip().lower()
             if not n or "." not in n or _is_ip(n) or " " in n or "@" in n:
@@ -138,11 +146,16 @@ def org_pivot(own, known, ext, log=print, stop=None):
     """crt.sh by organisation name (3 names at most): LISTS the domains certified under the same name
     (100 at most), never adds them to the scan. The same organisation name can cover a public website
     hosted by a third party while the audit covers an internal network: the auditor decides."""
+    deadline = time.monotonic() + PIVOT_BUDGET
     for o in ext["cert_orgs"][:3]:
         if stop and stop.is_set():
             break
+        left = deadline - time.monotonic()
+        if left < 5:
+            log(f"[pivot] crt.sh : pas de réponse en {PIVOT_BUDGET} s, organisation(s) suivante(s) ignorée(s)")
+            break
         try:
-            domains = crtsh_org(o)
+            domains = crtsh_org(o, min(45, left))
         except (RuntimeError, OSError, ValueError) as exc:
             log(f"[pivot] crt.sh O={o} : {exc}")
             continue

@@ -34,7 +34,7 @@ from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 
-from .sources import is_internal_ip, registrable_domain
+from .sources import bounded_map, is_internal_ip, registrable_domain
 
 # (source, lowercase substring - TXT: prefix of the record, service, category)
 CLOUD_SIGS = [
@@ -530,9 +530,11 @@ def discover_cloud(hosts, log=print, stop=None):
             seen.add(k)
             rep["services"].append(s)
 
+    resolved = {}
+
     def add(h, only_web):
         h = (h or "").lower()
-        if h and h not in known and _resolves(h):
+        if h and h not in known and resolved.get(h):
             known.add(h)
             (web if only_web else full).append(h)
             rep["added"].append(h + (" (443)" if only_web else ""))
@@ -594,6 +596,15 @@ def discover_cloud(hosts, log=print, stop=None):
         log(f"[cloud] {late} : {why}, empreinte incomplète")
         rep["errors"].append(f"{late} : {why}")
     pool.shutdown(wait=False, cancel_futures=True)
+    # names of the tenants (domains, IdP, SharePoint), resolved together within 20 s
+    names = []
+    for t in rep["tenants"]:
+        names += [x.lower() for x in t["domains"] if not x.endswith(".onmicrosoft.com")][:25]
+        names += [t["idp"].lower()] if t["idp"] else []
+        names += [f"{t['name']}.sharepoint.com", f"{t['name']}-my.sharepoint.com"] if t["name"] else []
+    resolved, late = bounded_map(_resolves, [n for n in names if n not in known], 16, 20, stop)
+    if late:
+        log(f"[cloud] {late} nom(s) du tenant sans réponse DNS en 20 s : ignorés")
     for t in rep["tenants"]:
         for td in [x for x in t["domains"] if not x.endswith(".onmicrosoft.com")][:25]:
             add(td, False)
@@ -618,9 +629,11 @@ def finish_cloud(rep, results, exposures, takeovers, log=print, stop=None):
         if not _is_ip(h) and h not in names and len(names) < 300:
             names.append(h)
     servers = _dns_servers()
-    with ThreadPoolExecutor(16) as pool:
-        chains = list(pool.map(lambda n: [] if stop and stop.is_set() else cname_chain(n, servers)[0], names))
-    for n, chain in zip(names, chains):
+    got, late = bounded_map(lambda n: cname_chain(n, servers)[0], names, 16, CLOUD_BUDGET, stop)
+    if late:
+        log(f"[cloud] {late} nom(s) sans réponse DNS (CNAME) en {CLOUD_BUDGET} s : ignorés")
+    for n in names:
+        chain = got.get(n) or []
         for c in chain:
             m = match_sig("CNAME", c)
             if m:

@@ -132,6 +132,30 @@ def _get(url, timeout, headers=None):
         return exc.code, exc.read()
 
 
+def bounded_map(fn, items, workers=16, budget=60, stop=None):
+    """fn(item) for every item, in parallel, within a time budget (seconds; None = no limit).
+    -> ({item: result} for the calls that finished, number of calls abandoned). The abandoned calls
+    are never waited for (their threads end on their own timeouts): a filtered network or a DNS that
+    does not answer must not hold the scan."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+    items = list(dict.fromkeys(items))
+    if not items:
+        return {}, 0
+    pool = ThreadPoolExecutor(max(1, min(workers, len(items))))
+    futs = {pool.submit(fn, it): it for it in items}
+    deadline = None if budget is None else time.monotonic() + budget
+    out, pending = {}, set(futs)
+    while pending and not (stop and stop.is_set()) and (deadline is None or time.monotonic() < deadline):
+        done, pending = wait(pending, timeout=0.5, return_when=FIRST_COMPLETED)
+        for f in done:
+            try:
+                out[futs[f]] = f.result()
+            except Exception:  # noqa: BLE001 - one item must not break the others
+                pass
+    pool.shutdown(wait=False, cancel_futures=True)
+    return out, len(pending)
+
+
 def get_json(source, url, headers=None, timeout=60):
     """Fetch and decode JSON, turning HTTP errors into readable messages."""
     try:

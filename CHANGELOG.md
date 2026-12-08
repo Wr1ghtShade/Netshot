@@ -3,6 +3,34 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.26] - 2026-12-08
+
+### Ajouté
+- **Horodatage de chaque ligne du journal** de l'interface (`HH:MM:SS`, en gris), copié avec le
+  journal.
+
+### Corrigé
+- **Scan qui reste bloqué quand le réseau ne répond pas** (« pas de réponse en 60 s (réseau
+  filtré ?), empreinte incomplète » puis plus rien) : après le délai de l'empreinte cloud, d'autres
+  attentes n'avaient pas de limite. Chaque étape a maintenant un temps imparti ; ce qui ne répond
+  pas est ignoré et le scan enchaîne (`bounded_map()` : appels en parallèle dans un temps imparti, ceux qui traînent sont abandonnés sans être attendus) :
+  - noms DNS des tenants (domaines, IdP, SharePoint) : 20 s ;
+  - lecture des certificats (pivot) : 60 s (+ la pause par connexion en profils discret/furtif),
+    puis résolution des noms trouvés : 20 s ;
+  - crt.sh par organisation : 60 s au total ;
+  - CNAME des noms scannés en fin de scan : 60 s.
+  Le journal dit ce qui a été ignoré (« … sans réponse en 60 s : ignorés, on continue »).
+- **Profil discret très lent au démarrage** (3 vérifications en 3 min au lieu de ~100 en 4 min) :
+  la lecture des certificats tournait en arrière-plan avec 32 connexions qui réservaient chacune
+  une place dans le rythme partagé, devant les captures. Sans `--add-discovered`, la lecture des
+  certificats et crt.sh passent désormais **après les captures**, et seulement sur les noms qui ont
+  répondu en https (moins de connexions). Seule l'empreinte cloud (qui ne touche pas les cibles)
+  tourne encore en arrière-plan.
+- L'estimation de durée des profils discret / furtif précise qu'elle ne compte que les tests de
+  ports, pas le chargement des pages des services ouverts.
+
+Fichiers : `core/gui.py` (`write_log`), `core/sources.py` (`bounded_map`), `core/cloud.py`, `core/discover.py` (`PIVOT_BUDGET`, `cert_pivot`, `org_pivot`, `crtsh_org`), `core/scan.py`, CHANGELOG.
+
 ## [1.2.25] - 2026-12-08
 
 ### Modifié

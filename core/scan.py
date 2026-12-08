@@ -68,7 +68,7 @@ from .stealth import (PROFILES, apply_discreet, apply_stealth, estimate as steal
                       parse_stealth_delay)
 from .defectdojo import build_defectdojo, write_defectdojo
 from .cloud import cloud_domains, cloud_section, discover_cloud, finish_cloud, write_cloud_csv
-from .discover import (cert_pivot, collect_risks, extra_sections, new_extra, org_pivot, risks_section,
+from .discover import (PIVOT_BUDGET, cert_pivot, collect_risks, extra_sections, new_extra, org_pivot, risks_section,
                        run_extra_checks)
 from .criminalip import DEFAULT_DOMAINS, DEFAULT_IPS
 from .reputation import check_reputation, reputation_section, write_reputation_csv
@@ -733,9 +733,36 @@ async def _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tl
         if not hosts:
             log("[exclusion] plus aucune cible dans le périmètre")
             return []
-    async def discovery(hosts):
-        """Cloud footprint and certificate / organisation pivot -> (names to add, SaaS pages to add,
-        cloud, ext, own_domains). The names are only added with --add-discovered."""
+    def pivot_budget(n):
+        # paced profiles: one paced connection per certificate, on top of the usual budget
+        return PIVOT_BUDGET + (n * args.stealth_delay[1] if PACER.active else 0)
+
+    async def pivot(hosts, adds, ext, own_domains):
+        """Certificate pivot (names of the certificates) then crt.sh by organisation -> (names to add,
+        own_domains). Each step has a time budget: what does not answer is skipped."""
+        if getattr(args, "proxy", None):
+            log("[pivot] lecture des certificats impossible à travers le proxy : non lancée")
+            return [], own_domains
+        own = set(own_domains)
+        targets = hosts + adds
+        # stealth: no extra handshake on the targets
+        added = [] if getattr(args, "stealth", False) else await asyncio.to_thread(
+            cert_pivot, targets, own, ext, log, stop, pivot_budget(len(targets)))
+        known = {h.lower() for h in targets + added}
+        added += await asyncio.to_thread(org_pivot, own, known, ext, log, stop)
+        return added, sorted(own)
+
+    def discovery_note(cloud, ext):
+        if not getattr(args, "cloud_targets", False):
+            n = (len((cloud or {}).get("candidates") or []) + len(ext["org_domains"])
+                 + sum(1 for p in ext["cert_names"] if p.get("candidate")))
+            if n:
+                log(f"[découverte] {n} cible(s) découverte(s), non scannées (hors périmètre tant que non confirmées) : "
+                    "voir le rapport. Option « Ajouter les découvertes au scan » / --add-discovered pour les scanner.")
+
+    async def discovery(hosts, with_pivot=True):
+        """Cloud footprint and (with_pivot) certificate / organisation pivot -> (names to add, SaaS pages
+        to add, cloud, ext, own_domains). The names are only added with --add-discovered."""
         cloud, adds, web_only = None, [], set()
         if getattr(args, "cloud", True) and not (stop and stop.is_set()):
             cloud, full, web = await asyncio.to_thread(discover_cloud, hosts, log, stop)
@@ -752,42 +779,28 @@ async def _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tl
                 cloud["candidates"], cloud["added"] = cloud["added"], []
         ext = new_extra()
         own_domains = list((cloud or {}).get("org_domains") or cloud_domains(hosts))
-        if getattr(args, "pivot", True) and not (stop and stop.is_set()):
-            if getattr(args, "proxy", None):
-                log("[pivot] lecture des certificats impossible à travers le proxy : non lancée")
-            else:
-                own = set(own_domains)
-                # stealth: no extra handshake on the targets
-                added = [] if getattr(args, "stealth", False) else await asyncio.to_thread(
-                    cert_pivot, hosts + adds, own, ext, log, stop)
-                known = {h.lower() for h in hosts + adds + added}
-                added += await asyncio.to_thread(org_pivot, own, known, ext, log, stop)
-                own_domains = sorted(own)
-                if getattr(args, "cloud_targets", False):
-                    if excl and added:
-                        added = await asyncio.to_thread(excl.filter, added, log)
-                    adds += added
-                else:
-                    for p in ext["cert_names"]:
-                        p["candidate"], p["added"] = p["added"], False
-        if not getattr(args, "cloud_targets", False):
-            n = (len((cloud or {}).get("candidates") or []) + len(ext["org_domains"])
-                 + sum(1 for p in ext["cert_names"] if p.get("candidate")))
-            if n:
-                log(f"[découverte] {n} cible(s) découverte(s), non scannées (hors périmètre tant que non confirmées) : "
-                    "voir le rapport. Option « Ajouter les découvertes au scan » / --add-discovered pour les scanner.")
+        if with_pivot and getattr(args, "pivot", True) and not (stop and stop.is_set()):
+            added, own_domains = await pivot(hosts, adds, ext, own_domains)
+            if getattr(args, "cloud_targets", False):
+                if excl and added:
+                    added = await asyncio.to_thread(excl.filter, added, log)
+                adds += added
+        if with_pivot:
+            discovery_note(cloud, ext)
         return adds, web_only, cloud, ext, own_domains
 
-    # The discoveries only change the targets with --add-discovered: otherwise (default) they run
-    # in the background while the captures start, instead of delaying them by up to a minute or more.
+    # The discoveries only change the targets with --add-discovered: otherwise (default) the cloud
+    # footprint runs in the background while the captures start, and the certificate pivot runs after
+    # the captures, on the names that answered in https only (fewer connections, no competition with
+    # the captures for the pace of the discreet profile).
     web_only, background = set(), None
     if getattr(args, "cloud_targets", False):
         adds, web_only, cloud, ext, own_domains = await discovery(hosts)
         hosts = hosts + adds
     else:
-        if getattr(args, "cloud", True) or getattr(args, "pivot", True):
-            log("[découverte] empreinte cloud et pivot lancés en arrière-plan, les captures démarrent tout de suite")
-        background = asyncio.create_task(discovery(list(hosts)))
+        if getattr(args, "cloud", True):
+            log("[découverte] empreinte cloud lancée en arrière-plan, les captures démarrent tout de suite")
+        background = asyncio.create_task(discovery(list(hosts), with_pivot=False))
     proxy = getattr(args, "proxy", None)
     if proxy:
         log(f"[proxy] pages, favicons et dossiers via {proxy['server']}"
@@ -828,7 +841,8 @@ async def _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tl
         if args.profile != "standard":
             random.shuffle(tasks)  # under a semaphore of 1, the list order is the order of the checks
             log(f"[{args.profile}] {len(tasks)} vérification(s) : environ "
-                f"{fmt_duration(stealth_estimate(len(tasks), args.stealth_delay))} pour les seuls tests de ports")
+                f"{fmt_duration(stealth_estimate(len(tasks), args.stealth_delay))} pour les seuls tests de ports, "
+                "plus le chargement des pages de chaque service ouvert")
 
         async def progress():
             while counter["done"] < total:
@@ -868,12 +882,23 @@ async def _main_async(args, hosts, ports, log, stop, on_progress, on_shot, on_tl
         on_progress(total, total, len(results))
     if background is not None:
         if not background.done():
-            log("[découverte] fin de l'empreinte cloud et du pivot…")
+            log("[découverte] fin de l'empreinte cloud…")
         try:
             _, _, cloud, ext, own_domains = await background
         except Exception as exc:  # noqa: BLE001 - a discovery must not cost the report
             log(f"[découverte] erreur inattendue, étape ignorée : {type(exc).__name__}: {exc}")
             cloud, ext, own_domains = None, new_extra(), list(cloud_domains(hosts))
+        if getattr(args, "pivot", True) and not (stop and stop.is_set()):
+            https = list(dict.fromkeys(r["host"] for r in results
+                                       if str(r.get("final_url") or r.get("url") or "").startswith("https://")
+                                       and r.get("file")))
+            try:
+                _, own_domains = await pivot(https, [], ext, own_domains)
+            except Exception as exc:  # noqa: BLE001
+                log(f"[pivot] erreur inattendue, étape ignorée : {type(exc).__name__}: {exc}")
+            for p in ext["cert_names"]:
+                p["candidate"], p["added"] = p["added"], False
+        discovery_note(cloud, ext)
     exposures = None
     if getattr(args, "enrich", False) and results and not (stop and stop.is_set()):
         exposures = await _step("enrich", log, [], enrich, results, getattr(args, "keys", None) or {}, log, stop)

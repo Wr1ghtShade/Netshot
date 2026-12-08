@@ -321,6 +321,7 @@ class NetshotApp:
                                              relief="flat", padx=8, pady=6)
         self.log.is_log = True  # dark console in both themes (theme.py)
         self.log.tag_configure("err", foreground="#f87171")
+        self.log.tag_configure("ts", foreground="#64748b")
         self.log.pack(fill="both", expand=True)
         preview = ttk.LabelFrame(bottom, text="DERNIÈRE CAPTURE", padding=(6, 2, 6, 6))
         preview.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
@@ -1154,6 +1155,8 @@ class NetshotApp:
 
     def write_log(self, text):
         self.log.configure(state="normal")
+        # timestamp of every line (copied with the journal)
+        self.log.insert("end", f"{datetime.now():%H:%M:%S}  ", ("ts",))
         self.log.insert("end", text + "\n", ("err",) if text.startswith(("[-]", "[!]")) else ())
         lines = int(self.log.index("end-1c").split(".")[0])
         if lines > MAX_LOG_LINES:
