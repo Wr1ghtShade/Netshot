@@ -100,6 +100,10 @@ PIVOT_BUDGET = 60  # seconds for the certificates, then for crt.sh: what has not
 def cert_pivot(hosts, own, ext, log=print, stop=None, budget=PIVOT_BUDGET):
     """Reads the certificates of the targets; returns the names of the organisation's domains to add."""
     targets = hosts[:300]
+    if targets:
+        from .stealth import fmt_duration
+        log(f"[pivot] lecture des certificats de {len(targets)} nom(s) (1 connexion chacun, "
+            f"{fmt_duration(budget)} au plus)…")
     got, late = bounded_map(peek_cert, targets, 32, budget, stop)
     if late and not (stop and stop.is_set()):
         log(f"[pivot] {late} certificat(s) sans réponse en {budget:.0f} s : ignorés, on continue")
@@ -154,6 +158,7 @@ def org_pivot(own, known, ext, log=print, stop=None):
         if left < 5:
             log(f"[pivot] crt.sh : pas de réponse en {PIVOT_BUDGET} s, organisation(s) suivante(s) ignorée(s)")
             break
+        log(f"[pivot] crt.sh O={o} : recherche des domaines certifiés au même nom…")
         try:
             domains = crtsh_org(o, min(45, left))
         except (RuntimeError, OSError, ValueError) as exc:

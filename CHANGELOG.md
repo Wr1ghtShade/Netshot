@@ -3,6 +3,19 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.27] - 2026-12-08
+
+### Ajouté
+- **Journal : début et fin de chaque test actif long**, par service web :
+  - `[fichiers] https://x/ : test de 71 fichiers sensibles en cours, environ 4 min au rythme du
+    profil` puis `[fichiers] https://x/ : terminé, 71 testé(s), 2 trouvé(s) en 4 min` ;
+  - idem `[dossiers]` pour les ~95 dossiers courants (`--dirs`) ;
+  - l'estimation n'apparaît qu'en profil discret ou furtif ; « interrompu » si « Arrêter » ;
+  - `[pivot] lecture des certificats de N nom(s) (1 connexion chacun, 1 min au plus)…` et
+    `[pivot] crt.sh O=… : recherche des domaines certifiés au même nom…` avant les étapes de pivot.
+
+Fichiers : `core/scan.py` (`active_start`, `active_end`), `core/discover.py`, CHANGELOG.
+
 ## [1.2.26] - 2026-12-08
 
 ### Ajouté

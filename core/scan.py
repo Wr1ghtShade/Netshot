@@ -47,6 +47,7 @@ import ipaddress
 import re
 import random
 import sys
+import time
 import urllib.parse
 from datetime import datetime
 from pathlib import Path
@@ -430,10 +431,12 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
             if first_row["waf_probe"]:
                 log(f"[waf] {base_url}  {first_row['waf_probe']}")
         if first_row and getattr(args, "files", None) and not (stop and stop.is_set()):
+            t0 = active_start(log, "fichiers", base_url, len(args.files), "fichiers sensibles")
             found = await probe_files(contexts[0][1], base_url, args.files, args.page_timeout, limiter, stop)
             first_row["files_found"] = found
             for f in found:
                 log(f"[fichier] {f['url']}  {f['severity']}")
+            active_end(log, "fichiers", base_url, len(args.files), len(found), t0, stop)
         if not first_row and web is not None and not (stop and stop.is_set()):
             await limiter.wait(stop)
             await identify_service(host, port, args, results, log)
@@ -457,9 +460,25 @@ async def identify_service(host, port, args, results, log):
     log(f"[service] {host}:{port}  {name or '?'} {version}  {banner_display(text)[:80]}")
 
 
+def active_start(log, kind, url, n, what):
+    """Announces an active test (n requests on one service) and returns its start time."""
+    est = ""
+    if PACER.active and PACER.delay:
+        est = f", environ {fmt_duration(n * sum(PACER.delay) / 2)} au rythme du profil"
+    log(f"[{kind}] {url} : test de {n} {what} en cours{est}")
+    return time.monotonic()
+
+
+def active_end(log, kind, url, n, found, t0, stop=None):
+    why = "interrompu" if stop and stop.is_set() else "terminé"
+    log(f"[{kind}] {url} : {why}, {n} testé(s), {found} trouvé(s) en {fmt_duration(time.monotonic() - t0)}")
+
+
 async def probe_service_dirs(host, port, base_url, args, context, results, log, stop, limiter, on_shot):
     """--dirs: test the common folders, capture each directory listing found."""
+    t0 = active_start(log, "dossiers", base_url, len(args.dirs), "dossiers courants")
     found = await probe_dirs(context, base_url, args.dirs, args.page_timeout, limiter, stop)
+    active_end(log, "dossiers", base_url, len(args.dirs), len(found), t0, stop)
     for url in found:
         if stop and stop.is_set():
             return
