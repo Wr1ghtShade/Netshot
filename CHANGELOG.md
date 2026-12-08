@@ -3,6 +3,21 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.25] - 2026-12-08
+
+### Modifié
+- **Les captures démarrent tout de suite** : l'empreinte cloud et SaaS (jusqu'à 60 s) et le pivot
+  (certificats, crt.sh par organisation, RDAP) passaient avant la première capture. Comme leurs
+  découvertes ne sont plus ajoutées au scan par défaut (1.2.19), elles tournent maintenant en
+  arrière-plan pendant les captures ; le scan les attend à la fin des captures, avant
+  l'enrichissement et les rapports (« [découverte] fin de l'empreinte cloud et du pivot… »).
+  - Avec « Ajouter les découvertes au scan » / `--add-discovered`, elles passent toujours avant,
+    puisqu'elles ajoutent des cibles.
+  - Banc d'essai (empreinte cloud ralentie à 20 s) : première capture à 2 s au lieu de 22 s.
+  - Une erreur inattendue de la découverte est consignée et le scan continue.
+
+Fichiers : `core/scan.py` (`_main_async` : `discovery()` en tâche asyncio), CHANGELOG.
+
 ## [1.2.24] - 2026-12-08
 
 ### Ajouté
