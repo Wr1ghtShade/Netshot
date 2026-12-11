@@ -259,7 +259,7 @@ class NetshotApp:
         self.worker = None
         self.report = None
 
-        root.title(f"NetShot {__version__} - captures réseau")
+        root.title(f"NetShot {__version__} - audit de surface d'exposition")
         # Centered on the screen; smaller than 1180x880 on a small screen (taskbar kept visible)
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         w, h = min(1180, sw - 40), min(880, sh - 80)

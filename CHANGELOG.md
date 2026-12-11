@@ -3,6 +3,15 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.28] - 2026-12-11
+
+### Modifié
+- Titre de la fenêtre de l'interface : « NetShot x.y.z - captures réseau » devient
+  « NetShot x.y.z - audit de surface d'exposition » (l'outil fait bien plus que des captures :
+  DNS, TLS, CVE, réputation, cloud, découverte, fichiers sensibles…).
+
+Fichiers : `core/gui.py`, CHANGELOG.
+
 ## [1.2.27] - 2026-12-08
 
 ### Ajouté
