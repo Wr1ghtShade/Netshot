@@ -514,6 +514,7 @@ class NetshotApp:
         self.concurrency = tk.IntVar(value=10)
         self.connect_timeout = tk.DoubleVar(value=1.5)
         self.page_timeout = tk.DoubleVar(value=15)
+        self.render_wait = tk.DoubleVar(value=6)
         self.delay = tk.DoubleVar(value=0)
         self.cip_ips = tk.IntVar(value=CIP_DEFAULT_IPS)
         self.cip_domains = tk.IntVar(value=CIP_DEFAULT_DOMAINS)
@@ -555,20 +556,21 @@ class NetshotApp:
                     ("Parallèle", self.concurrency, 1, 200, 1),
                     ("Timeout TCP (s)", self.connect_timeout, 0.2, 30, 0.5),
                     ("Timeout page (s)", self.page_timeout, 1, 120, 1),
+                    ("Attente du rendu (s)", self.render_wait, 0, 60, 1),
                     ("Délai entre captures (s)", self.delay, 0, 600, 0.5)), start=1):
                 ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
                 ttk.Spinbox(body, textvariable=var, from_=lo, to=hi, increment=inc, width=8).grid(
                     row=row, column=1, sticky="w", pady=2)
-            ttk.Label(body, text="Résolution").grid(row=5, column=0, sticky="w", pady=2)
+            ttk.Label(body, text="Résolution").grid(row=6, column=0, sticky="w", pady=2)
             ttk.Combobox(body, textvariable=self.resolution, values=list(RESOLUTIONS), state="readonly",
-                         width=22).grid(row=5, column=1, sticky="w", pady=2)
+                         width=22).grid(row=6, column=1, sticky="w", pady=2)
             for row, (label, var, hi) in enumerate((("Criminal IP : IP", self.cip_ips, 50),
-                                                     ("Criminal IP : domaines", self.cip_domains, 20)), start=6):
+                                                     ("Criminal IP : domaines", self.cip_domains, 20)), start=7):
                 ttk.Label(body, text=label).grid(row=row, column=0, sticky="w", pady=2, padx=(0, 8))
                 ttk.Spinbox(body, textvariable=var, from_=0, to=hi, increment=1, width=8).grid(
                     row=row, column=1, sticky="w", pady=2)
             ttk.Label(body, text="par scan, clé criminalip (gratuit : 50 IP, 100 domaines / mois)", wraplength=190,
-                      style="Muted.TLabel").grid(row=8, column=1, sticky="w")
+                      style="Muted.TLabel").grid(row=9, column=1, sticky="w")
 
         def scope(body):
             ttk.Label(body, text="Proxy").grid(row=0, column=0, sticky="w", pady=2, padx=(0, 8))
@@ -584,7 +586,7 @@ class NetshotApp:
 
         self.adv_sum = fold("RÉGLAGES AVANCÉS", advanced, None)
         self.scope_sum = fold("PÉRIMÈTRE ET PROXY", scope, None)
-        for var in (self.concurrency, self.connect_timeout, self.page_timeout, self.delay, self.resolution,
+        for var in (self.concurrency, self.connect_timeout, self.page_timeout, self.render_wait, self.delay, self.resolution,
                     self.proxy, self.exclude):
             var.trace_add("write", lambda *a: self.update_fold_summaries())
         self.update_fold_summaries()
@@ -1120,7 +1122,8 @@ class NetshotApp:
         try:
             delay = float(self.delay.get())
             adv = (f"{self.concurrency.get()} en parallèle · TCP {self.connect_timeout.get()} s · "
-                   f"page {self.page_timeout.get()} s" + (f" · délai {delay:g} s" if delay > 0 else ""))
+                   f"page {self.page_timeout.get()} s · rendu {self.render_wait.get():g} s"
+                   + (f" · délai {delay:g} s" if delay > 0 else ""))
         except (tk.TclError, ValueError):
             adv = "valeur invalide"
         self.adv_sum.set(f"{adv} · {self.resolution.get().split(' (')[0].replace(' x ', '×')}")
@@ -1500,6 +1503,7 @@ class NetshotApp:
             concurrency = int(self.concurrency.get())
             connect_timeout = float(self.connect_timeout.get())
             page_timeout = float(self.page_timeout.get())
+            render_wait = max(0.0, float(self.render_wait.get()))
             delay = max(0.0, float(self.delay.get()))
         except (ValueError, tk.TclError):
             messagebox.showerror("NetShot", "Ports ou options invalides.")
@@ -1544,7 +1548,7 @@ class NetshotApp:
         output = Path(self.outdir.get()) / scan_folder_name(self.targets.get("1.0", "end"), datetime.now())
         width, height = RESOLUTIONS.get(self.resolution.get(), (1920, 1080))
         args = SimpleNamespace(output=output, concurrency=concurrency, connect_timeout=connect_timeout,
-                               page_timeout=page_timeout, delay=delay, user_agents=user_agents,
+                               page_timeout=page_timeout, render_wait=render_wait, delay=delay, user_agents=user_agents,
                                width=width, height=height, enrich=self.enrich.get(),
                                reputation=self.reputation.get(), cloud=self.cloud.get(),
                                cloud_targets=self.add_discovered.get(), pivot=self.pivot.get(), ipv6_parity=self.ipv6_parity.get(),

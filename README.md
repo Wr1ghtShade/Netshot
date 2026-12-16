@@ -486,6 +486,7 @@ Chaque scan crée un sous-dossier `scan_<domaine>_<date>` (ex. `scan_guifort.ovh
 | `-c N` | tests en parallèle | `10` |
 | `--connect-timeout` | délai TCP (s) | `1.5` |
 | `--page-timeout` | délai chargement page (s) | `15` |
+| `--render-wait` | après le chargement, attente max. (s) que la page affiche du contenu (applications JavaScript), puis une seconde fois avant de la marquer « page blanche » ; `0` = 0,8 s fixes. Interface : Réglages avancés > « Attente du rendu (s) » | `6` |
 | `-d`, `--delay` | secondes minimum entre deux captures | `0` |
 | `-u`, `--ua` | user agent (répétable) : nom, `browsers`, `bots`, `all` ou chaîne libre | UA Chromium |
 | `--list-ua` | affiche les UA intégrés | - |

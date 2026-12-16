@@ -191,6 +191,7 @@ TAGS = {  # tag -> label shown in the report
     "admin": "interface d'administration",
     "login": "formulaire de connexion",
     "auth-http": "authentification HTTP",
+    "blank": "page blanche (à vérifier à la main)",
 }
 _INDEX_TITLE = re.compile(r"^\s*(Index of /|Directory listing for /|Listing of /)", re.I)
 _INDEX_HTML = re.compile(r"<h1>\s*Index of /|\?C=N;O=D|\[To Parent Directory\]|<title>[^<]* - /</title>", re.I)

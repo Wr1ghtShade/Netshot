@@ -3,6 +3,30 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.30] - 2026-12-16
+
+### Corrigé
+- **Captures blanches des applications JavaScript** (Angular, Vue, React : Bitwarden, n8n,
+  Portainer, NocoDB, Open WebUI…) alors que le site s'affiche dans un navigateur : la capture
+  était prise 0,8 s après l'événement `load`, quand l'application n'est encore qu'une coquille
+  vide. Après le chargement, NetShot attend maintenant que la page affiche du contenu (au moins
+  15 caractères de texte, ou au moins 2 images / champs / boutons visibles), au plus
+  « Attente du rendu » secondes, puis laisse finir les requêtes et le dernier affichage
+  (calme réseau ≤ 1,5 s en Python, 0,8 s en Go).
+  - Si rien n'apparaît, une seconde attente (API lente derrière la page) ; si la page reste
+    vide, elle est marquée **« page blanche (à vérifier à la main) »** : étiquette `blank` dans le
+    journal, le rapport et les exports, et ligne `[blanc] url : page toujours vide après 12 s …`.
+  - Les pages déjà affichées au chargement ne prennent pas plus de temps qu'avant.
+  - Banc d'essai (page qui s'affiche 2,5 s après `load`) : capture blanche avant, page complète
+    maintenant (3 s) ; page qui reste vide : marquée blanche.
+
+### Ajouté
+- `--render-wait S` (6 par défaut ; `0` = ancien comportement, 0,8 s fixes) et le champ
+  « Attente du rendu (s) » dans Réglages avancés (résumé « rendu 6 s »).
+- README : option `--render-wait`.
+
+Fichiers : `core/scan.py` (`RENDERED_JS`, `wait_render`, `capture`, `--render-wait`), `core/webinfo.py` (étiquette `blank`), `core/gui.py`, README, CHANGELOG.
+
 ## [1.2.29] - 2026-12-11
 
 ### Modifié

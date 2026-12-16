@@ -277,7 +277,45 @@ def shot_label(host, port, url, final_url, status, ua_name):
     return text + f"   {datetime.now():%Y-%m-%d %H:%M}"
 
 
-async def capture(context, url, out_file, page_timeout, label=None, web=None):
+# True once the page shows something: some text, or at least two visible images / fields / buttons.
+# A JavaScript application (Angular, Vue, React...) is still an empty shell when "load" fires.
+RENDERED_JS = """() => {
+  const b = document.body;
+  if (!b) return false;
+  if ((b.innerText || "").replace(/\\s+/g, "").length >= 15) return true;
+  let n = 0;
+  for (const el of document.querySelectorAll("img,svg,canvas,video,input,button,iframe,object,embed")) {
+    const r = el.getBoundingClientRect();
+    if (r.width >= 24 && r.height >= 24 && getComputedStyle(el).visibility !== "hidden" && ++n >= 2) return true;
+  }
+  return false;
+}"""
+RENDER_WAIT = 6.0  # seconds, --render-wait
+
+
+async def wait_render(page, budget):
+    """Waits until the page shows content (RENDERED_JS), then for the network to calm down
+    (1.5 s at most); budget: seconds at most. Returns True when content showed up."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + budget
+    while True:
+        try:
+            if await page.evaluate(RENDERED_JS):
+                break
+        except Exception:
+            pass  # page navigating (redirection by script): try again
+        if loop.time() >= end:
+            return False
+        await asyncio.sleep(0.25)
+    try:
+        await page.wait_for_load_state("networkidle", timeout=max(300, min(1.5, end - loop.time()) * 1000))
+    except Exception:
+        pass  # long polling, websocket...: never idle
+    await asyncio.sleep(0.3)  # let the last paint happen
+    return True
+
+
+async def capture(context, url, out_file, page_timeout, label=None, web=None, render_wait=RENDER_WAIT):
     """label(final_url, status) -> banner text, or None for a capture without banner.
     web: {"hasher": blank page, "favicons": cache} to analyse the page (technologies, sensitive
     page, headers, favicon, visual hash), or None."""
@@ -292,20 +330,25 @@ async def capture(context, url, out_file, page_timeout, label=None, web=None):
             pass  # not Chromium: keep the cache
         scripts = ScriptCollector(page) if web is not None else None
         resp = await page.goto(url, timeout=page_timeout * 1000, wait_until="load")
-        await page.wait_for_timeout(800)  # let JS render a bit
+        blank = False
+        if render_wait > 0:
+            # wait for the content, then once more (slow API behind the page) before calling it blank
+            blank = not (await wait_render(page, render_wait) or await wait_render(page, render_wait))
+        else:
+            await page.wait_for_timeout(800)  # --render-wait 0: the former fixed wait
         title = await page.title()
         content = await page.content()
         size = len(content)
         status = resp.status if resp else ""
         final_url = page.url
-        info = {"status": status, "title": title, "final_url": final_url, "size": size, "error": ""}
+        info = {"status": status, "title": title, "final_url": final_url, "size": size, "error": "", "blank": blank}
         if web is not None:
             try:
                 headers = await resp.headers_array() if resp else []
             except Exception:
                 headers = []
             tech = detect_tech(headers, content, title)
-            info.update(tech=tech, tags=page_tags(title, content, final_url, status, headers, tech),
+            info.update(tech=tech, tags=page_tags(title, content, final_url, status, headers, tech) + (["blank"] if blank else []),
                         header_issues=header_issues(final_url, headers, content), waf=detect_waf(headers))
             try:
                 pc = analyze_resources(final_url, await page.evaluate(PAGE_RESOURCES_JS))
@@ -393,7 +436,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
                         label = (lambda final, status, u=url, n=ua_name:
                                  shot_label(host, port, u, final, status, n))
                     info = await capture(context, url, out_file, args.page_timeout, label,
-                                         getattr(args, "web", None))
+                                         getattr(args, "web", None), getattr(args, "render_wait", RENDER_WAIT))
                     row = {"host": host, "port": port, "ua": ua_name, "url": url, "file": f"{CAPTURES}/{out_file.name}", **info}
                     results.append(row)
                     first_row = first_row or row
@@ -405,6 +448,9 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
                     if info.get("waf"):
                         extra += "  WAF " + ", ".join(info["waf"])
                     log(f"[+] {url}  {info['status']}  {info['title'][:60]}{tag}{extra}")
+                    if info.get("blank"):
+                        log(f"[blanc] {url} : page toujours vide après {2 * args.render_wait:g} s (application lente, "
+                            "protection anti-robots, page qui attend une action ?) : à vérifier à la main")
                     if on_shot:
                         on_shot(str(out_file), url, info["status"], info["title"], ua_name)
                     base_url = base_url or url
@@ -489,7 +535,8 @@ async def probe_service_dirs(host, port, base_url, args, context, results, log, 
         if getattr(args, "label", True):
             label = lambda final, status, u=url: shot_label(host, port, u, final, status, "default")
         try:
-            info = await capture(context, url, out_file, args.page_timeout, label, getattr(args, "web", None))
+            info = await capture(context, url, out_file, args.page_timeout, label, getattr(args, "web", None),
+                                 getattr(args, "render_wait", RENDER_WAIT))
         except Exception as exc:
             log(f"[dir] {url}  liste de fichiers, capture impossible ({str(exc).splitlines()[0][:120]})")
             continue
@@ -1005,6 +1052,9 @@ def main():
     ap.add_argument("-c", "--concurrency", type=int, default=10, help="parallel checks (default: 10)")
     ap.add_argument("--connect-timeout", type=float, default=1.5, help="TCP timeout in seconds")
     ap.add_argument("--page-timeout", type=float, default=15, help="page load timeout in seconds")
+    ap.add_argument("--render-wait", type=float, default=RENDER_WAIT, metavar="S",
+                    help="after the load, wait up to S seconds for the page to show content (JavaScript "
+                         "applications), then once more before marking it blank; 0: fixed 0.8 s (default: 6)")
     ap.add_argument("-d", "--delay", type=float, default=0,
                     help="minimum seconds between two page loads, e.g. 2 (default: 0 = no limit)")
     ap.add_argument("-u", "--ua", action="append", default=[],
