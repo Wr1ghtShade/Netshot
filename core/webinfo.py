@@ -476,21 +476,58 @@ def _cvss(cve):
     return 0.0
 
 
-def nvd_cves(cpe_product, version, key="", log=print):
-    """CVEs whose configurations include this product version. -> {cve: cvss}"""
-    match = f"cpe:2.3:a:{cpe_product}:{version}"
-    out, start = {}, 0
+_CPE_SPLIT = re.compile(r"(?<!\\):")
+
+
+def version_key(v):
+    """"2.4.25" -> comparable tuple (numbers as numbers: 2.4.9 < 2.4.25)."""
+    return tuple((1, int(x)) if x.isdigit() else (0, x) for x in re.findall(r"\d+|[a-z]+", str(v).lower()))
+
+
+def cpe_affects(m, product, version):
+    """True when the NVD CPE match criterion m (vulnerable, criteria, versionStart/End...) covers
+    vendor:product at this version. The version ranges are checked here: NVD's virtualMatchString
+    ignores them, which made every version of a product get the same CVE list."""
+    if not m.get("vulnerable"):
+        return False
+    parts = _CPE_SPLIT.split(m.get("criteria") or "")
+    if len(parts) < 7 or f"{parts[3]}:{parts[4]}".lower() != product.lower():
+        return False
+    v, cv = version_key(version), parts[5]
+    if cv not in ("*", ""):
+        # an exact version (update "*" or "-" only: "2.4.25:rc1" is another version)
+        return cv != "-" and version_key(cv) == v and parts[6] in ("*", "-")
+    bounds = [(m.get("versionStartIncluding"), lambda b: v >= b), (m.get("versionStartExcluding"), lambda b: v > b),
+              (m.get("versionEndIncluding"), lambda b: v <= b), (m.get("versionEndExcluding"), lambda b: v < b)]
+    return all(test(version_key(b)) for b, test in bounds if b)
+
+
+def _nvd_product(cpe_product, key):
+    """Every CVE that names vendor:product in NVD -> [{"id", "cvss", "matches": [cpeMatch...]}]."""
+    out, start = [], 0
     while True:
-        url = (f"{NVD_URL}?virtualMatchString={urllib.parse.quote(match, safe=':*')}&noRejected"
-               f"&resultsPerPage=2000&startIndex={start}")
+        url = (f"{NVD_URL}?virtualMatchString={urllib.parse.quote('cpe:2.3:a:' + cpe_product, safe=':*')}"
+               f"&noRejected&resultsPerPage=2000&startIndex={start}")
         res = get_json("nvd", url, headers={"apiKey": key} if key else None, timeout=60)
         for v in res.get("vulnerabilities", []):
             c = v.get("cve") or {}
             if c.get("id"):
-                out[c["id"]] = _cvss(c)
+                matches = [m for conf in c.get("configurations") or [] for node in conf.get("nodes") or []
+                           if not node.get("negate") for m in node.get("cpeMatch") or []]
+                out.append({"id": c["id"], "cvss": _cvss(c), "matches": matches})
         start += res.get("resultsPerPage", 0) or 2000
         if start >= res.get("totalResults", 0):
             return out
+
+
+def nvd_cves(cpe_product, version, key="", log=print, cache=None):
+    """CVEs whose configurations include this product version (ranges checked) -> {cve: cvss}.
+    cache: {cpe_product: NVD list}, so the versions of one product cost a single request."""
+    cache = {} if cache is None else cache
+    if cpe_product not in cache:
+        cache[cpe_product] = _nvd_product(cpe_product, key)
+    return {c["id"]: c["cvss"] for c in cache[cpe_product]
+            if any(cpe_affects(m, cpe_product, version) for m in c["matches"])}
 
 
 def tech_inventory(results):
@@ -512,18 +549,21 @@ def lookup_tech_cves(inventory, keys, log=print, stop=None):
     if not todo:
         return
     pause = 0.7 if key else 6.5  # NVD: 50 requests / 30 s with a key, 5 without
-    log(f"[cve] {len(todo)} version(s) à chercher dans NVD{'' if key else ' (sans clé : ~7 s par requête)'}")
-    first = True
+    n = len({c for e in todo for c in e["cpes"]})
+    log(f"[cve] {len(todo)} version(s) de {n} produit(s) à chercher dans NVD"
+        f"{'' if key else ' (sans clé : ~7 s par requête)'}")
+    first, cache = True, {}
     for e in todo:
         found = {}
         for cpe in e["cpes"]:
             if stop and stop.is_set():
                 return
-            if not first:
-                time.sleep(pause)
-            first = False
+            if cpe not in cache:  # one NVD request per product, the versions are filtered here
+                if not first:
+                    time.sleep(pause)
+                first = False
             try:
-                found.update(nvd_cves(cpe, e["version"], key, log))
+                found.update(nvd_cves(cpe, e["version"], key, log, cache))
             except RuntimeError as exc:
                 log(f"[cve] {tech_label(e)} : {exc}")
         e["vulns"] = [{"cve": c, "kev": False, "epss": 0.0, "cvss": s} for c, s in sorted(found.items())]

@@ -3,6 +3,29 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.31] - 2026-12-16
+
+### Corrigé
+- **Nombre de CVE par version faux** : toutes les versions d'un produit recevaient la même liste
+  (Apache httpd 2.4.25 à 2.4.72 : 164 CVE chacune ; PHP 8.4.27 et 8.5.13 : 457). Le paramètre
+  `virtualMatchString` de NVD ignore les plages de versions des critères CPE
+  (`versionStartIncluding`, `versionEndExcluding`…) : toute CVE « Apache httpd avant 2.4.59 »
+  était comptée pour 2.4.72. NetShot télécharge maintenant les CVE du produit avec leurs
+  configurations et vérifie lui-même, pour chaque version trouvée, que :
+  - le critère est marqué vulnérable et porte sur le même éditeur:produit ;
+  - une version exacte du critère est égale à la version trouvée (comparaison numérique :
+    2.4.9 < 2.4.25), sans mise à jour particulière (`rc1`, `beta`…) ;
+  - une plage (`*`) contient la version (bornes incluses / exclues) ; `*` sans borne = toutes les
+    versions ; les nœuds `negate` sont ignorés.
+- **Une seule requête NVD par produit** (et non par version) : les 7 versions d'Apache de ton
+  scan coûtent une requête au lieu de sept (sans clé NVD : ~7 s par produit). Le journal annonce
+  « N version(s) de M produit(s) à chercher dans NVD ».
+- Conséquence : totaux CVE, KEV, EPSS, « Top risques » et export DefectDojo par technologie
+  deviennent propres à chaque version (les CVE par IP de Shodan InternetDB ne changent pas).
+- README : description de la recherche NVD.
+
+Fichiers : `core/webinfo.py` (`version_key`, `cpe_affects`, `_nvd_product`, `nvd_cves`, `lookup_tech_cves`), README, CHANGELOG.
+
 ## [1.2.30] - 2026-12-16
 
 ### Corrigé
