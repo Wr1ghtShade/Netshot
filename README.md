@@ -489,6 +489,7 @@ Chaque scan crée un sous-dossier `scan_<domaine>_<date>` (ex. `scan_guifort.ovh
 | `--render-wait` | après le chargement, attente max. (s) que la page affiche du contenu (applications JavaScript), puis une seconde fois avant de la marquer « page blanche » ; `0` = 0,8 s fixes. Interface : Réglages avancés > « Attente du rendu (s) » | `6` |
 | `-d`, `--delay` | secondes minimum entre deux captures | `0` |
 | `-u`, `--ua` | user agent (répétable) : nom, `browsers`, `bots`, `all` ou chaîne libre | UA Chromium |
+| `--ua-random` | avec plusieurs user agents : un seul, tiré au hasard **par service** (page, fichiers, dossiers, sonde WAF), au lieu d'une capture par UA ; moins de requêtes, empreinte variée. Interface : case « Un UA au hasard par service » sous les UA | inactif |
 | `--list-ua` | affiche les UA intégrés | - |
 | `-V`, `--version` | affiche la version de NetShot | - |
 | `--ct DOMAINE` | ajoute les sous-domaines trouvés par les sources passives (répétable) | - |

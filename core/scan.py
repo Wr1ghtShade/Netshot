@@ -420,7 +420,11 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
         schemes = ["https", "http"] if port in HTTPS_PORTS else ["http", "https"]
         base_url = ""  # first URL that answered, for --dirs
         first_row = None
-        for ua_name, context in contexts:
+        # --ua-random: one user agent drawn at random per service (page, files, folders, WAF probe),
+        # instead of one capture per user agent
+        svc_contexts = [random.choice(contexts)] if getattr(args, "ua_random", False) else contexts
+        svc_context = svc_contexts[0][1]
+        for ua_name, context in svc_contexts:
             suffix = "" if ua_name == "default" else f"_{safe_name(ua_name)}"
             tag = "" if ua_name == "default" else f"  ({ua_name})"
             last_err = ""
@@ -468,17 +472,17 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
         web = getattr(args, "web", None)
         if first_row and web is not None and not (stop and stop.is_set()):
             await limiter.wait(stop)
-            first_row["well_known"] = await well_known(contexts[0][1], base_url, args.page_timeout)
+            first_row["well_known"] = await well_known(svc_context, base_url, args.page_timeout)
             if first_row["well_known"].get("robots"):
                 log(f"[robots] {base_url}robots.txt : {len(first_row['well_known']['robots'])} chemin(s)")
         if first_row and getattr(args, "waf_probe", False) and not (stop and stop.is_set()):
             await limiter.wait(stop)
-            first_row["waf_probe"] = await probe_waf(contexts[0][1], base_url, args.page_timeout)
+            first_row["waf_probe"] = await probe_waf(svc_context, base_url, args.page_timeout)
             if first_row["waf_probe"]:
                 log(f"[waf] {base_url}  {first_row['waf_probe']}")
         if first_row and getattr(args, "files", None) and not (stop and stop.is_set()):
             t0 = active_start(log, "fichiers", base_url, len(args.files), "fichiers sensibles")
-            found = await probe_files(contexts[0][1], base_url, args.files, args.page_timeout, limiter, stop)
+            found = await probe_files(svc_context, base_url, args.files, args.page_timeout, limiter, stop)
             first_row["files_found"] = found
             for f in found:
                 log(f"[fichier] {f['url']}  {f['severity']}")
@@ -487,7 +491,7 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
             await limiter.wait(stop)
             await identify_service(host, port, args, results, log)
         if base_url and getattr(args, "dirs", None) and not (stop and stop.is_set()):
-            await probe_service_dirs(host, port, base_url, args, contexts[0][1], results, log, stop,
+            await probe_service_dirs(host, port, base_url, args, svc_context, results, log, stop,
                                      limiter, on_shot)
         counter["done"] += 1
 
@@ -657,6 +661,8 @@ def write_reports(results, outdir, exposures=None, tls_results=None, inventory=N
     for r in results:
         groups.setdefault((r["host"], r["port"]), []).append(r)
     multi_ua = any(len([r for r in g if not r.get("dir")]) > 1 for g in groups.values())
+    # --ua-random: one card per service, but say which user agent was drawn
+    show_ua = multi_ua or any(r.get("ua") not in (None, "default") for r in results if not r.get("dir"))
 
     # host (name or IP) -> exposures of its IPs
     by_host = {}
@@ -681,7 +687,7 @@ def write_reports(results, outdir, exposures=None, tls_results=None, inventory=N
                        f'<code>{html.escape(r.get("banner") or "")}</code></div>')
             else:
                 img = f'<div class="err">{e["error"]}</div>'
-            ua = f'<span class="ua">{e["ua"]}</span> ' if multi_ua else ""
+            ua = f'<span class="ua">{e["ua"]}</span> ' if show_ua else ""
             size = f' <span class="size">{int(r["size"]) // 1024} KB</span>' if r.get("size") else ""
             st = str(r.get("status") or "")
             status_class = f"{st[0]}xx" if st[:1] in "12345" and st else "err"
@@ -1059,7 +1065,11 @@ def main():
                     help="minimum seconds between two page loads, e.g. 2 (default: 0 = no limit)")
     ap.add_argument("-u", "--ua", action="append", default=[],
                     help="user agent: a name from --list-ua, 'browsers', 'bots', 'all', or a literal "
-                         "User-Agent string (repeatable; one capture per user agent)")
+                         "User-Agent string (repeatable; one capture per user agent, or one drawn at random per "
+                         "service with --ua-random)")
+    ap.add_argument("--ua-random", action="store_true",
+                    help="with several user agents: one drawn at random per service (page, files, folders, "
+                         "WAF probe) instead of one capture per user agent; fewer requests, varied footprint")
     ap.add_argument("--list-ua", action="store_true", help="list the built-in user agents and exit")
     ap.add_argument("--ct", action="append", default=[], metavar="DOMAIN",
                     help="domain to enumerate with passive sources (CT logs, passive DNS, archives); "

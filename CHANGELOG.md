@@ -3,6 +3,23 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.32] - 2026-12-18
+
+### Ajouté
+- **Un user agent au hasard par service** (`--ua-random`, case « Un UA au hasard par service (au
+  lieu d'une capture par UA) » sous la liste des UA) : avec plusieurs UA cochés, chaque service
+  reçoit un seul UA tiré au hasard, utilisé pour toutes ses requêtes (page, robots/sitemap,
+  fichiers sensibles, dossiers, sonde WAF). Sans l'option, le comportement ne change pas (une
+  capture par UA, utile pour comparer les réponses selon l'UA).
+  - Moins de requêtes (une capture par service au lieu de N) et une empreinte variée.
+  - Le journal et le rapport indiquent l'UA tiré pour chaque service ; l'en-tête du journal
+    affiche « 1 UA au hasard parmi N » et le compteur de l'interface « N sélectionnés, 1 au
+    hasard par service ».
+  - Sans effet en profils discret et furtif, qui utilisent un seul UA (Chrome Windows).
+- README : option `--ua-random`.
+
+Fichiers : `core/scan.py` (`process` : `svc_contexts`, rapport `show_ua`, `--ua-random`), `core/gui.py`, README, CHANGELOG.
+
 ## [1.2.31] - 2026-12-16
 
 ### Corrigé

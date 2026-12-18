@@ -439,6 +439,10 @@ class NetshotApp:
         custom.columnconfigure(1, weight=1)
         ttk.Label(custom, text="UA personnalisé", style="Muted.TLabel").grid(row=0, column=0, padx=(0, 8))
         ttk.Entry(custom, textvariable=self.custom_ua).grid(row=0, column=1, sticky="ew")
+        self.ua_random = tk.BooleanVar(value=False)
+        ttk.Checkbutton(custom, text="Un UA au hasard par service (au lieu d'une capture par UA)",
+                        variable=self.ua_random, command=self.update_ua_count).grid(
+            row=1, column=0, columnspan=2, sticky="w", pady=(4, 0))
         self.update_ua_count()
 
         # --- Right: option groups
@@ -1116,7 +1120,10 @@ class NetshotApp:
 
     def update_ua_count(self):
         n = sum(v.get() for v in self.ua_vars.values())
-        self.ua_count.set(f"{n} sélectionné{'s' if n > 1 else ''}" if n else "UA du navigateur")
+        text = f"{n} sélectionné{'s' if n > 1 else ''}" if n else "UA du navigateur"
+        if n > 1 and getattr(self, "ua_random", None) is not None and self.ua_random.get():
+            text += ", 1 au hasard par service"
+        self.ua_count.set(text)
 
     def update_fold_summaries(self):
         try:
@@ -1549,6 +1556,7 @@ class NetshotApp:
         width, height = RESOLUTIONS.get(self.resolution.get(), (1920, 1080))
         args = SimpleNamespace(output=output, concurrency=concurrency, connect_timeout=connect_timeout,
                                page_timeout=page_timeout, render_wait=render_wait, delay=delay, user_agents=user_agents,
+                               ua_random=self.ua_random.get() and len(user_agents) > 1,
                                width=width, height=height, enrich=self.enrich.get(),
                                reputation=self.reputation.get(), cloud=self.cloud.get(),
                                cloud_targets=self.add_discovered.get(), pivot=self.pivot.get(), ipv6_parity=self.ipv6_parity.get(),
@@ -1574,7 +1582,8 @@ class NetshotApp:
         except OSError:
             self.folder_btn.configure(state="disabled")
         self.progress.configure(value=0)
-        self.write_log(f"=== {len(hosts)} hôtes x {len(ports)} ports x {len(user_agents)} UA, "
+        ua_note = (f"1 UA au hasard parmi {len(user_agents)}" if args.ua_random else f"{len(user_agents)} UA")
+        self.write_log(f"=== {len(hosts)} hôtes x {len(ports)} ports x {ua_note}, "
                        f"{width}x{height} -> {output}")
 
         self.worker = threading.Thread(target=self.run_scan, args=(args, hosts, ports), daemon=True)
