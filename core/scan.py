@@ -60,7 +60,7 @@ from .tls import (TLS_CSS, analyze_tls_all, format_tls, parse_tls_targets, tls_s
                          tls_targets_from_results, write_tls_csv)
 from .webinfo import (TAGS, WEB_CSS, card_extras, detect_tech, dir_words, probe_dirs, fetch_favicon, group_similar, groups_section,
                       header_issues, headers_section, lookup_tech_cves, page_tags, screenshot_phash,
-                      sensitive_section, tech_inventory, tech_label, wp_version_probe, tech_section, write_tech_csv)
+                      sensitive_section, tech_inventory, tech_label, wp_checks, wp_summary, wp_version_probe, tech_section, write_tech_csv)
 from .enrich import vuln_badges
 from .export import build_sheets, write_json, write_xlsx
 from .pagecheck import PAGE_RESOURCES_JS, analyze_resources, detect_waf, page_checks_section, page_issues, probe_waf
@@ -487,6 +487,11 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
                             for t in r.get("tech") or []:
                                 if t["name"] == "WordPress" and not t["version"]:
                                     t["version"] = version
+            # its administration: /wp-admin/, wp-login.php, xmlrpc.php, users of the REST API
+            if (not getattr(args, "stealth", False) and not (stop and stop.is_set())
+                    and any(t["name"] == "WordPress" for t in first_row.get("tech") or [])):
+                first_row["wordpress"] = await wp_checks(svc_context, base_url, args.page_timeout, limiter, stop)
+                log(f"[wordpress] {base_url} : {wp_summary(first_row['wordpress'])}")
         if first_row and getattr(args, "waf_probe", False) and not (stop and stop.is_set()):
             await limiter.wait(stop)
             first_row["waf_probe"] = await probe_waf(svc_context, base_url, args.page_timeout)

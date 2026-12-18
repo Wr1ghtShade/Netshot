@@ -214,6 +214,62 @@ def wordpress_details(found, page_html):
     return found
 
 
+async def wp_checks(context, base_url, timeout_s, limiter=None, stop=None):
+    """WordPress seen: is its administration reachable? 4 requests at most.
+    -> {"admin": state of /wp-admin/, "login": wp-login.php form exposed, "xmlrpc": "" | "actif" |
+    "actif (system.multicall)", "users": [slugs listed by the REST API]}"""
+    out = {"admin": "", "login": False, "xmlrpc": "", "users": []}
+
+    async def req(path, method="GET", data=None, redirects=0):
+        if stop and stop.is_set():
+            return None
+        if limiter:
+            await limiter.wait(stop)
+        try:
+            resp = await context.request.fetch(base_url + path, method=method, data=data, max_redirects=redirects,
+                                               timeout=timeout_s * 1000,
+                                               headers={"Content-Type": "text/xml"} if data else None)
+            return resp.status, resp.headers.get("location", ""), (await resp.body())[:65536].decode("latin-1")
+        except Exception:
+            return None
+
+    r = await req("wp-admin/")
+    if r:
+        st, loc, body = r
+        if st in (301, 302, 303, 307, 308) and "wp-login.php" in loc:
+            out["admin"] = "redirige vers la connexion"
+        elif st == 200 and ("wp-login" in body or "user_login" in body or "wp-admin" in body):
+            out["admin"] = "accessible"
+        elif st == 401:
+            out["admin"] = "protégé par authentification HTTP"
+        elif st in (403, 404, 410):
+            out["admin"] = f"bloqué ({st})"
+    r = await req("wp-login.php", redirects=2)
+    out["login"] = bool(r and r[0] == 200 and ('name="log"' in r[2] or "user_login" in r[2]))
+    r = await req("xmlrpc.php", "POST", "<?xml version=\"1.0\"?><methodCall><methodName>system.listMethods"
+                                       "</methodName><params></params></methodCall>")
+    if r and r[0] == 200 and "<methodResponse" in r[2]:
+        out["xmlrpc"] = "actif (system.multicall)" if "system.multicall" in r[2] else "actif"
+    r = await req("wp-json/wp/v2/users?per_page=100", redirects=2)
+    if r and r[0] == 200:
+        out["users"] = list(dict.fromkeys(re.findall(r'"slug"\s*:\s*"([^"]{1,60})"', r[2])))[:50]
+    return out
+
+
+def wp_summary(w):
+    """One line for the journal and the report."""
+    parts = []
+    if w.get("admin"):
+        parts.append(f"/wp-admin/ {w['admin']}")
+    if w.get("login"):
+        parts.append("wp-login.php exposé")
+    if w.get("xmlrpc"):
+        parts.append(f"xmlrpc.php {w['xmlrpc']}")
+    if w.get("users"):
+        parts.append(f"{len(w['users'])} compte(s) listé(s) par l'API REST : {', '.join(w['users'][:10])}")
+    return " ; ".join(parts) or "administration non trouvée"
+
+
 _WP_FEED_RX = re.compile(r"<generator>\s*https?://wordpress\.org/\?v=(\d+\.\d+(?:\.\d+)?)", re.I)
 _WP_OPML_RX = re.compile(r'generator="WordPress/(\d+\.\d+(?:\.\d+)?)"', re.I)
 
@@ -729,6 +785,8 @@ def card_extras(r):
         h = r["favicon_hash"]
         out += (f'<br><span class="fav">favicon <a href="{shodan_favicon_url(h)}" title="recherche Shodan">'
                 f'{h}</a></span>')
+    if r.get("wordpress"):
+        out += f'<br><span class="hdr">WordPress : {html.escape(wp_summary(r["wordpress"]))}</span>'
     if r.get("header_issues"):
         issues = r["header_issues"]
         out += (f'<br><span class="hdr" title="{html.escape(chr(10).join(issues))}">'

@@ -652,6 +652,16 @@ def collect_risks(results, exposures, tls_results, takeovers, reputation, cloud,
                 add(f["severity"], f"Fichier sensible exposé : /{f['path']}", f["url"], "Fichiers sensibles")
         for s in (r.get("js") or {}).get("secrets") or []:
             add("haute", f"Secret dans le JavaScript : {s['type']}", s["where"], "Analyse des pages")
+        w = r.get("wordpress") or {}
+        where = r.get("final_url") or r.get("url", "")
+        if w.get("login") or w.get("admin") in ("accessible", "redirige vers la connexion"):
+            add("moyenne", "Connexion à l'administration WordPress exposée (wp-admin / wp-login.php)", where, "WordPress")
+        if w.get("xmlrpc"):
+            add("moyenne", "XML-RPC WordPress actif" + (" (force brute démultipliée par system.multicall)"
+                                                        if "multicall" in w["xmlrpc"] else ""), where, "WordPress")
+        if w.get("users"):
+            add("moyenne", f"Comptes WordPress listés par l'API REST ({len(w['users'])}) : "
+                           f"{', '.join(w['users'][:5])}", where, "WordPress")
         for t in r.get("tags") or []:
             if t in TAG_RISK and (svc, t) not in seen_tag:
                 seen_tag.add((svc, t))

@@ -3,6 +3,31 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.34] - 2026-12-18
+
+### Ajouté
+- **Administration WordPress** : sur tout service où WordPress est détecté (sauf profil furtif ;
+  rythmé en discret), 4 requêtes au plus :
+  - `/wp-admin/` : « redirige vers la connexion » (302 vers `wp-login.php`), « accessible »,
+    « protégé par authentification HTTP » (401) ou « bloqué (403/404/410) » ;
+  - `wp-login.php` : formulaire de connexion exposé (`name="log"` / `user_login`) ;
+  - `xmlrpc.php` : `system.listMethods` en POST ; « actif », et « (system.multicall) » quand cette
+    méthode, qui démultiplie la force brute, est disponible ;
+  - `/wp-json/wp/v2/users` : comptes (slugs, souvent les identifiants) listés par l'API REST
+    (50 au plus).
+- Résultat : ligne `[wordpress] https://x/ : /wp-admin/ redirige vers la connexion ;
+  wp-login.php exposé ; xmlrpc.php actif (system.multicall) ; 2 compte(s) listé(s)…` dans le
+  journal, ligne « WordPress : … » sur la carte du service, champ `wordpress` du JSON, et dans le
+  « Top risques » / DefectDojo (gravité moyenne) : « Connexion à l'administration WordPress
+  exposée », « XML-RPC WordPress actif (force brute démultipliée par system.multicall) »,
+  « Comptes WordPress listés par l'API REST (N) : … ».
+- README : vérifications WordPress.
+
+Vérifié sur un site WordPress de test (redirection /wp-admin/, wp-login.php, xmlrpc.php avec
+multicall, 2 comptes REST) : mêmes résultats et mêmes findings DefectDojo en Go et en Python.
+
+Fichiers : `core/webinfo.py` (`wp_checks`, `wp_summary`, `card_extras`), `core/scan.py`, `core/discover.py` (`collect_risks`), README, CHANGELOG.
+
 ## [1.2.33] - 2026-12-18
 
 ### Ajouté
