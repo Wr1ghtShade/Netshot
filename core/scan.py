@@ -60,7 +60,7 @@ from .tls import (TLS_CSS, analyze_tls_all, format_tls, parse_tls_targets, tls_s
                          tls_targets_from_results, write_tls_csv)
 from .webinfo import (TAGS, WEB_CSS, card_extras, detect_tech, dir_words, probe_dirs, fetch_favicon, group_similar, groups_section,
                       header_issues, headers_section, lookup_tech_cves, page_tags, screenshot_phash,
-                      sensitive_section, tech_inventory, tech_label, tech_section, write_tech_csv)
+                      sensitive_section, tech_inventory, tech_label, wp_version_probe, tech_section, write_tech_csv)
 from .enrich import vuln_badges
 from .export import build_sheets, write_json, write_xlsx
 from .pagecheck import PAGE_RESOURCES_JS, analyze_resources, detect_waf, page_checks_section, page_issues, probe_waf
@@ -475,6 +475,18 @@ async def process(host, port, args, contexts, sem, results, counter, log, stop, 
             first_row["well_known"] = await well_known(svc_context, base_url, args.page_timeout)
             if first_row["well_known"].get("robots"):
                 log(f"[robots] {base_url}robots.txt : {len(first_row['well_known']['robots'])} chemin(s)")
+            # WordPress with its version hidden on the page: RSS feed / wp-links-opml.php (not in stealth)
+            if (not getattr(args, "stealth", False) and not (stop and stop.is_set())
+                    and any(t["name"] == "WordPress" and not t["version"] for t in first_row.get("tech") or [])):
+                await limiter.wait(stop)
+                version, src = await wp_version_probe(svc_context, base_url, args.page_timeout)
+                if version:
+                    log(f"[wordpress] {base_url} : version {version} ({src})")
+                    for r in results:
+                        if r["host"] == host and r["port"] == port:
+                            for t in r.get("tech") or []:
+                                if t["name"] == "WordPress" and not t["version"]:
+                                    t["version"] = version
         if first_row and getattr(args, "waf_probe", False) and not (stop and stop.is_set()):
             await limiter.wait(stop)
             first_row["waf_probe"] = await probe_waf(svc_context, base_url, args.page_timeout)

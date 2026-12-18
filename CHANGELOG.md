@@ -3,6 +3,34 @@
 Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). La version Go a son
 propre journal dans le dépôt [Netshot-Go](https://github.com/Wr1ghtShade/Netshot-Go).
 
+## [1.2.33] - 2026-12-18
+
+### Ajouté
+- **Version de WordPress même quand la balise `generator` est masquée** :
+  - sans requête : `?ver=` des fichiers du cœur présents dans la page (`block-library/style`,
+    `wp-emoji-release`, `wp-embed`, `dashicons`, `comment-reply`, `admin-bar`) ; le `?ver=` de
+    jQuery & co. n'est pas pris ;
+  - sinon 2 requêtes au plus : flux RSS `/feed/` (`<generator>…?v=x.y.z</generator>`) puis
+    `/wp-links-opml.php` ; rythmées par le profil discret, jamais en furtif. Journal :
+    `[wordpress] https://x/ : version 6.7.1 (feed/)`.
+- **Extensions et thème WordPress** dans les technologies (rapport, Excel, `technologies.csv`) :
+  « Extension WordPress contact-form-7 5.9.8 », « Thème WordPress astra 4.8.3 », lus dans les
+  chemins `/wp-content/plugins|themes/<nom>/…?ver=` de la page. Un `?ver=` égal à celui de
+  WordPress n'est pas attribué à l'extension (fichier chargé sans version propre).
+- **CVE des extensions et thèmes via NVD** : leur nom de produit NVD est cherché dans le
+  dictionnaire CPE (logiciel cible « wordpress » ; nom exact, puis recherche par mot-clé :
+  `elementor` → `elementor:elementor_website_builder`), puis leurs CVE comme pour les autres
+  technologies (plages de versions vérifiées). 20 extensions / thèmes au plus par scan ; ceux que
+  NVD ne connaît pas sont signalés (« inconnu de NVD (WPScan est plus complet…) »).
+- README : détection WordPress.
+
+Vérifié : site WordPress de test (balise generator masquée) → WordPress 6.7.1 par le flux RSS,
+contact-form-7 5.9.8 et astra 4.8.3 ; résultats identiques en Go et en Python. Recherche NVD des
+extensions testée sur des réponses simulées (NVD n'est pas joignable depuis l'environnement de
+développement).
+
+Fichiers : `core/webinfo.py` (`wordpress_details`, `wp_version_probe`, `wp_cpe`, `lookup_tech_cves`), `core/scan.py`, README, CHANGELOG.
+
 ## [1.2.32] - 2026-12-18
 
 ### Ajouté

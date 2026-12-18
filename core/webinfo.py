@@ -19,6 +19,7 @@ import html
 import re
 import time
 import urllib.parse
+from collections import Counter
 
 from .sources import get_json
 
@@ -175,7 +176,59 @@ def detect_tech(headers, page_html, title, rules=None):
                         version = m.group(1)
         if hit:
             found.append({"name": name, "version": version, "cpes": cpes, "admin": admin})
+    return wordpress_details(found, page_html or "") if rules is None else found
+
+
+# --- WordPress: core version, plugins and theme -----------------------------------------------
+# Files of the WordPress core whose ?ver= is the WordPress version (jQuery & co. have their own).
+_WP_CORE_RX = re.compile(r"/wp-includes/(?:css/dist/block-library/style|js/wp-emoji-release|js/wp-embed|"
+                         r"css/dashicons|js/comment-reply|css/admin-bar)(?:\.min)?\.(?:css|js)\?ver=(\d+\.\d+(?:\.\d+)?)")
+_WP_ASSET_RX = re.compile(r"/wp-content/(plugins|themes)/([a-z0-9][a-z0-9_.-]*)/([^\"'\s<>)]*)", re.I)
+_VER_RX = re.compile(r"[?&](?:ver|version)=(\d+(?:\.\d+){0,3})")
+WP_KINDS = {"plugins": ("Extension WordPress", "wp-plugin"), "themes": ("Thème WordPress", "wp-theme")}
+
+
+def wordpress_details(found, page_html):
+    """WordPress seen: its version from the ?ver= of the core files when the generator tag is
+    hidden, and one entry per plugin / theme named in the page's paths, with its ?ver= version.
+    No request: everything comes from the page already loaded."""
+    wp = next((t for t in found if t["name"] == "WordPress"), None)
+    if not wp:
+        return found
+    if not wp["version"]:
+        vers = Counter(_WP_CORE_RX.findall(page_html))
+        if vers:
+            wp["version"] = vers.most_common(1)[0][0]
+    assets = {}
+    for kind, slug, rest in _WP_ASSET_RX.findall(page_html):
+        c = assets.setdefault((kind.lower(), slug.lower()), Counter())
+        m = _VER_RX.search(rest)
+        if m:
+            c[m.group(1)] += 1
+    for (kind, slug), c in sorted(assets.items()):
+        # a file enqueued without its own version gets the WordPress one: not the plugin's
+        vers = [v for v, _ in c.most_common() if v != wp["version"]]
+        label, marker = WP_KINDS[kind]
+        found.append({"name": f"{label} {slug}", "version": vers[0] if vers else "",
+                      "cpes": [f"{marker}:{slug}"], "admin": False})
     return found
+
+
+_WP_FEED_RX = re.compile(r"<generator>\s*https?://wordpress\.org/\?v=(\d+\.\d+(?:\.\d+)?)", re.I)
+_WP_OPML_RX = re.compile(r'generator="WordPress/(\d+\.\d+(?:\.\d+)?)"', re.I)
+
+
+async def wp_version_probe(context, base_url, timeout_s):
+    """WordPress without a version on its page: RSS feed, then wp-links-opml.php (2 requests at most)."""
+    for path, rx in (("feed/", _WP_FEED_RX), ("wp-links-opml.php", _WP_OPML_RX)):
+        try:
+            resp = await context.request.get(base_url + path, timeout=timeout_s * 1000, max_redirects=3)
+            m = rx.search((await resp.text())[:200000]) if resp.ok else None
+        except Exception:
+            m = None
+        if m:
+            return m.group(1), path
+    return "", ""
 
 
 def tech_label(t):
@@ -464,6 +517,8 @@ def group_similar(results, max_distance=PHASH_MAX_DISTANCE):
 # --- CVEs of the versions found (NVD) ---------------------------------------------------
 
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
+NVD_CPE_URL = "https://services.nvd.nist.gov/rest/json/cpes/2.0"
+WP_LOOKUP_MAX = 20  # plugins / themes looked up in NVD per scan (each costs one or two requests)
 
 
 def _cvss(cve):
@@ -541,6 +596,44 @@ def tech_inventory(results):
     return sorted(inv.values(), key=lambda e: (e["name"].lower(), e["version"]))
 
 
+def wp_cpe(marker, key):
+    """"wp-plugin:contact-form-7" -> NVD vendor:product of that WordPress plugin / theme
+    (CPE dictionary, target software "wordpress"), or "" when NVD does not know it."""
+    slug = marker.split(":", 1)[1]
+    product = re.sub(r"[^a-z0-9]+", "_", slug.lower()).strip("_")
+    url = (f"{NVD_CPE_URL}?cpeMatchString={urllib.parse.quote(f'cpe:2.3:a:*:{product}', safe=':*')}"
+           f"&resultsPerPage=200")
+    names = []
+    try:
+        res = get_json("nvd", url, headers={"apiKey": key} if key else None, timeout=60)
+        names = [(p.get("cpe") or {}).get("cpeName", "") for p in res.get("products") or []]
+    except RuntimeError:
+        pass
+    def pick(names, loose):
+        found = Counter()
+        for n in names:
+            parts = _CPE_SPLIT.split(n)
+            if len(parts) <= 10 or parts[10].lower() != "wordpress":
+                continue
+            vendor, prod = parts[3].lower(), parts[4].lower()
+            # loose: "elementor" is elementor:elementor_website_builder in NVD
+            if prod == product or (loose and (prod.startswith(product + "_") or vendor == product)):
+                found[f"{parts[3]}:{parts[4]}"] += 1
+        return found.most_common(1)[0][0] if found else ""
+
+    best = pick(names, False)
+    if best:
+        return best
+    # not under that exact product name: keyword search, WordPress products only
+    url = f"{NVD_CPE_URL}?keywordSearch={urllib.parse.quote(slug.replace('-', ' '))}&resultsPerPage=200"
+    try:
+        res = get_json("nvd", url, headers={"apiKey": key} if key else None, timeout=60)
+        names = [(p.get("cpe") or {}).get("cpeName", "") for p in res.get("products") or []]
+    except RuntimeError:
+        names = []
+    return pick(names, True)
+
+
 def lookup_tech_cves(inventory, keys, log=print, stop=None):
     """Fill e["vulns"] for every versioned technology with a CPE (NVD), then rank with KEV / EPSS."""
     from .enrich import _rank_vulns
@@ -549,6 +642,25 @@ def lookup_tech_cves(inventory, keys, log=print, stop=None):
     if not todo:
         return
     pause = 0.7 if key else 6.5  # NVD: 50 requests / 30 s with a key, 5 without
+    # WordPress plugins and themes: their NVD product name first (CPE dictionary)
+    wp = [e for e in todo if e["cpes"][0].startswith(("wp-plugin:", "wp-theme:"))]
+    if wp:
+        log(f"[cve] {len(wp)} extension(s) / thème(s) WordPress versionnés : recherche de leur nom dans NVD"
+            + (f" (les {WP_LOOKUP_MAX} premiers)" if len(wp) > WP_LOOKUP_MAX else ""))
+    names = {}
+    for i, e in enumerate(wp):
+        marker = e["cpes"][0]
+        if marker not in names:
+            if stop and stop.is_set():
+                return
+            names[marker] = wp_cpe(marker, key) if i < WP_LOOKUP_MAX else ""
+            time.sleep(pause)
+        e["cpes"] = [names[marker]] if names[marker] else []
+        if not names[marker] and i < WP_LOOKUP_MAX:
+            log(f"[cve] {tech_label(e)} : inconnu de NVD (WPScan est plus complet pour les extensions)")
+    todo = [e for e in todo if e["cpes"]]
+    if not todo:
+        return
     n = len({c for e in todo for c in e["cpes"]})
     log(f"[cve] {len(todo)} version(s) de {n} produit(s) à chercher dans NVD"
         f"{'' if key else ' (sans clé : ~7 s par requête)'}")
